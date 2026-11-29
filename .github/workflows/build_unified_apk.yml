@@ -7,7 +7,7 @@ on:
     paths:
       - '.github/workflows/build_unified_apk.yml'
       - 'patch/unified/**'
-      - 'assets/finasu_v170.apk'
+      - 'assets/finasu_v171.apk'
       - 'TRIGGER_UNIFIED'
 
 permissions:
@@ -207,19 +207,20 @@ jobs:
           curl -fL --retry 3 -o /tmp/baka_mgr.apk \
             https://github.com/Najip/KernelSU_SUSFS_Samsung_SM-A325X/releases/download/build-20261127-147/BakaSU_v4.2.0-rc3_35286-arm64-v8a-release.apk
           python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu ksud:', len(d), 'bytes')"
-          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v170.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu ksud:', len(d), 'bytes')"
+          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v171.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 1.7.1 ksud:', len(d), 'bytes'); assert b'dynamic' in d and b'set-hash' in d, 'finasu ksud missing dynamic set-hash command'"
           ls -lh dfroot/app/src/main/jniLibs/arm64-v8a/
 
           echo "--- assets: three managers + bakasu/finasu kernelsu.ko ---"
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
-          cp assets/finasu_v170.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/finasu_v171.apk dfroot/app/src/main/assets/mgr_fina.apk
           cp bakasu-ko/android15-6.6_kernelsu.ko dfroot/app/src/main/assets/kernelsu.ko
           cp finasu-ko/android15-6.6_finasu_kernelsu.ko dfroot/app/src/main/assets/finasu-kernelsu.ko
           echo "--- verify managers ---"
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_baka.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'org.bakasu.bakasu')>100, 'WRONG bakasu manager'; print('OK bakasu manager org.bakasu.bakasu x'+str(s.count(b'org.bakasu.bakasu')))"
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_fina.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'me.yuki.fina')>0, 'WRONG finasu manager'; print('OK finasu manager me.yuki.fina x'+str(s.count(b'me.yuki.fina')))"
+          echo "3dc63911e61cf804b148603233c6819c62ffae5e8947fdcc4015c47c1f3395a1  dfroot/app/src/main/assets/mgr_fina.apk" | sha256sum -c - || { echo 'FATAL: mgr_fina.apk is not FinaSU v1.7.1'; exit 1; }
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_v9.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'me.weishu.kernelsu')>10, 'WRONG v9 manager'; print('OK v9 manager me.weishu.kernelsu x'+str(s.count(b'me.weishu.kernelsu')))"
           ls -lh dfroot/app/src/main/assets/
 
@@ -244,7 +245,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-v3.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-v4.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
@@ -258,6 +259,6 @@ jobs:
           git config user.email "ci@users.noreply.github.com"
           git add -f out/*.apk 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m "CI output: Unified v3 APK (FinaSU ko with Samsung KDP/DEFEX)"
+            git commit -m "CI output: Unified v4 APK (FinaSU 1.7.1 + crown-on-late-load fix)"
             git push
           fi
