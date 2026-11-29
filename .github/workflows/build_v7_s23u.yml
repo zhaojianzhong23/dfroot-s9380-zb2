@@ -214,6 +214,12 @@ jobs:
 
           echo "--- unified bootstrap / ExploitRunner / UI ---"
           cp patch/unified/bootstrap_unified.c dfroot/app/src/main/jni/bootstrap.c
+          # S23U is 5.15.189-android13 -> late-load must pin android13-5.15
+          sed -i 's/#define DFROOT_KMI "android15-6.6"/#define DFROOT_KMI "android13-5.15"/' \
+            dfroot/app/src/main/jni/bootstrap.c
+          grep -n 'DFROOT_KMI' dfroot/app/src/main/jni/bootstrap.c
+          grep -q '#define DFROOT_KMI "android13-5.15"' dfroot/app/src/main/jni/bootstrap.c \
+            || { echo 'FATAL: DFROOT_KMI not retargeted to android13-5.15'; exit 1; }
           cp patch/unified/ExploitRunner_unified.java dfroot/app/src/main/java/df/root/ExploitRunner.java
           cp patch/unified/MainActivity_unified.java dfroot/app/src/main/java/df/root/MainActivity.java
           cp patch/unified/activity_main_unified.xml dfroot/app/src/main/res/layout/activity_main.xml
@@ -252,11 +258,22 @@ jobs:
 
           echo "--- embed unified dfroot.ko ---"
           mkdir -p dfroot/app/src/main/jni/ko
-          cp ko/dfroot-android13-5.15.ko dfroot/app/src/main/jni/ko/dfroot-android13-5.15.ko
-          for k in android12-5.10 android13-5.10 android14-5.15 android14-6.1 android16-6.12 android17-6.18; do
-            : > "dfroot/app/src/main/jni/ko/dfroot-$k.ko"
+          # CMakeLists lists ALL eight KO_FILES as OBJECT_DEPENDS, so every slot
+          # must exist as a file. Only android13-5.15 carries real bytes here;
+          # the other seven are empty placeholders (same as previous builds).
+          for k in android12-5.10 android13-5.10 android13-5.15 android14-5.15 \
+                   android14-6.1 android15-6.6 android16-6.12 android17-6.18; do
+            if [ "$k" = "android13-5.15" ]; then
+              cp ko/dfroot-android13-5.15.ko "dfroot/app/src/main/jni/ko/dfroot-$k.ko"
+            else
+              : > "dfroot/app/src/main/jni/ko/dfroot-$k.ko"
+            fi
           done
           ls -l dfroot/app/src/main/jni/ko
+          test -s dfroot/app/src/main/jni/ko/dfroot-android13-5.15.ko || { echo 'FATAL: target ko is empty'; exit 1; }
+          for k in android12-5.10 android13-5.10 android14-5.15 android14-6.1 android15-6.6 android16-6.12 android17-6.18; do
+            test -f "dfroot/app/src/main/jni/ko/dfroot-$k.ko" || { echo "FATAL: missing placeholder $k"; exit 1; }
+          done
 
       - name: Build signed APK
         shell: bash

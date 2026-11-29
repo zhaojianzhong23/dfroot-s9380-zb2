@@ -17,6 +17,12 @@
 #define KO_PATH    ROOTDIR "/kernelsu.ko"
 #define MGR_APK    ROOTDIR "/ksumgr.apk"
 
+/* KMI passed to `ksud late-load --kmi`. Defaults to the S25U target (6.6);
+ * per-KMI builds override this define (e.g. S23U -> android13-5.15). */
+#ifndef DFROOT_KMI
+#define DFROOT_KMI "android15-6.6"
+#endif
+
 /* Unified bootstrap for df.root.unified.
  * Flavor selected in the UI is stored in prefs as name="flavor">v9< or >bakasu<.
  *  - bakasu : stage the Samsung-patched BakaSU kernelsu.ko, insmod it, then
@@ -309,7 +315,13 @@ int main(void)
          * so no dynamic-manager registration is needed. */
         if (is_bakasu) {
             late_rc = run_ctx(NULL, (char *[]){ KSUD_STAGE, "late-load", "--kmi",
-                "android15-6.6", "--package-name", su_manager, NULL });
+                DFROOT_KMI, "--package-name", su_manager, NULL });
+            /* Fallback: some BakaSU ksud builds reject an explicit --kmi even
+             * though the ko is already insmod'ed. Retry without it. */
+            if (late_rc != 0 && ko_loaded) {
+                late_rc = run_ctx(NULL, (char *[]){ KSUD_STAGE, "late-load",
+                    "--package-name", su_manager, NULL });
+            }
         } else {
             /* FinaSU ksud detects KMI itself and does not accept --kmi. */
             late_rc = run_ctx(NULL, (char *[]){ KSUD_STAGE, "late-load",
