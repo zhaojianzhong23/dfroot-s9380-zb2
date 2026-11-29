@@ -323,7 +323,7 @@ jobs:
           # CMakeLists lists ALL eight KO_FILES as OBJECT_DEPENDS, so every slot
           # must exist as a file. Only android15-6.6 carries real bytes here;
           # the other seven are empty placeholders (same as previous builds).
-          for k in android12-5.10 android13-5.10 android15-6.6 android14-5.15 \
+          for k in android12-5.10 android13-5.10 android13-5.15 android14-5.15 \
                    android14-6.1 android15-6.6 android16-6.12 android17-6.18; do
             if [ "$k" = "android15-6.6" ]; then
               cp ko/dfroot-android15-6.6.ko "dfroot/app/src/main/jni/ko/dfroot-$k.ko"
@@ -333,7 +333,9 @@ jobs:
           done
           ls -l dfroot/app/src/main/jni/ko
           test -s dfroot/app/src/main/jni/ko/dfroot-android15-6.6.ko || { echo 'FATAL: target ko is empty'; exit 1; }
-          for k in android12-5.10 android13-5.10 android14-5.15 android14-6.1 android15-6.6 android16-6.12 android17-6.18; do
+          # android13-5.15 must still exist as a placeholder: CMakeLists hardcodes
+          # that filename in OBJECT_DEPENDS regardless of the build target.
+          for k in android12-5.10 android13-5.10 android13-5.15 android14-5.15 android14-6.1 android15-6.6 android16-6.12 android17-6.18; do
             test -f "dfroot/app/src/main/jni/ko/dfroot-$k.ko" || { echo "FATAL: missing placeholder $k"; exit 1; }
           done
 
