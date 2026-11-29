@@ -180,22 +180,16 @@ jobs:
           echo "defex.o samsung strings: $(strings -a /tmp/fina/kernel/compat/samsung_defex.o 2>/dev/null | grep -ci samsung || echo 0)"
           echo "count: samsung=$(strings -a kernelsu.ko | grep -ci samsung || true)"
           echo "--- compiler command line for samsung_kdp.c ---"
-          python3 - <<'PY'
-import json
-try:
-    db = json.load(open('/tmp/fina/kernel/compile_commands.json'))
-    for e in db:
-        if 'samsung_kdp.c' in e.get('file', ''):
-            c = e.get('command') or ' '.join(e.get('arguments', []))
-            print('CMD_HAS_KDP_DEF:', '-DCONFIG_KSU_SAMSUNG_KDP=1' in c)
-            print('CMD_HAS_RKP_DEF:', '-DCONFIG_KSU_SAMSUNG_RKP=1' in c)
-            print(c[:1200])
-            break
-    else:
-        print('samsung_kdp.c not in compile_commands.json')
-except Exception as ex:
-    print('diagnose failed:', ex)
-PY
+          if [ -f /tmp/fina/kernel/compile_commands.json ]; then
+            if grep -q -- '-DCONFIG_KSU_SAMSUNG_KDP=1' /tmp/fina/kernel/compile_commands.json; then
+              echo "DEF_IN_COMPILE_CMDS=yes"
+            else
+              echo "DEF_IN_COMPILE_CMDS=no"
+            fi
+            grep -o 'samsung_kdp\.c' /tmp/fina/kernel/compile_commands.json | head -1 || true
+          else
+            echo "compile_commands.json missing"
+          fi
           if ! strings kernelsu.ko | grep -q "Samsung KDP task-scoped credential"; then
             echo 'FATAL: Samsung KDP marker missing, patch not compiled in'; exit 1
           fi
