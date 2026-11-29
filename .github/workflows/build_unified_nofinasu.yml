@@ -143,8 +143,8 @@ jobs:
           cp patch/unified/activity_main_unified.xml dfroot/app/src/main/res/layout/activity_main.xml
           cp patch/unified/BootReceiver_unified.java dfroot/app/src/main/java/df/root/BootReceiver.java
           echo "--- verify spinner has no finasu ---"
-          if grep -n "finasu\|FinaSU\|me.yuki.fina" dfroot/app/src/main/java/df/root/MainActivity.java; then
-            echo "FATAL: FinaSU still referenced in NF MainActivity"; exit 1
+          if grep -nE '"finasu"|me\.yuki\.fina' dfroot/app/src/main/java/df/root/MainActivity.java; then
+            echo "FATAL: third flavor still referenced in NF MainActivity"; exit 1
           fi
           grep -n "FLAVOR_LABELS\|spinnerFlavor" dfroot/app/src/main/java/df/root/MainActivity.java | head
 

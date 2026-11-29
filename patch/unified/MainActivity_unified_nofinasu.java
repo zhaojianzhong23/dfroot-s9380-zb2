@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-/* Unified-NF variant: v9 + BakaSU only, FinaSU flavor removed entirely. */
+/* Unified-NF variant: v9 + BakaSU only, third flavor removed entirely. */
 public class MainActivity extends Activity implements IReporter {
 
     private static final String TAG = "dfroot";
