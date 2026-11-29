@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 ZB2 - BakaSU SUSFS (v9 + BakaSU, kernel-SUSFS enabled)
+name: Build DFRoot S9380 ZB2 - BakaSU 35292 (v9 + BakaSU, latest kernel commit)
 
 on:
   workflow_dispatch:
@@ -12,12 +12,17 @@ on:
 permissions:
   contents: write
 
-# BakaSU-SUSFS variant of the NF package:
+# BakaSU-35292 variant of the NF package:
 #  - BakaSU ko built from upstream commit 6a9851e06 (latest, includes the
 #    is_original fallback and ksu_advance_original_types compat layer),
-#    Samsung KDP/RKP/DEFEX compat patch applied, CONFIG_KSU_SUSFS=y with all
-#    susfs sub-features enabled -> kernel exposes the SUSFS interface, which
-#    is what the .BRENE - SUSFS module (v0.0.77) requires (susfs v2.2-2.4).
+#    Samsung KDP/RKP/DEFEX compat patch applied, tracepoint hook method.
+#  - NOTE: SUSFS is intentionally NOT enabled. In BakaSU, CONFIG_KSU_SUSFS is
+#    an alternative hook backend (kernel/Kbuild: tracepoint -> manual -> susfs),
+#    and it additionally requires fs/susfs.c inside the *kernel source tree*
+#    (i.e. susfs4ksu integrated into the kernel image). DFRoot is a late-load
+#    LKM on the stock Samsung kernel, so the running kernel has no susfs
+#    symbols -> nothing for the module to call. SUSFS needs a flashed custom
+#    kernel (e.g. AnyKernel3 zip), which is out of scope for temporary root.
 #  - BakaSU manager 35292 (Najip build-20261129-158) paired with the same
 #    kernel commit line, extracted ksud bundled as libksud_baka.so.
 #  - v9 flavor unchanged (Samsung ksud with embedded ko).
@@ -58,18 +63,18 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dfroot-ko-bakasu-susfs
+          name: dfroot-ko-baka35292
           path: artifacts/*.ko
 
-  build-bakasu-susfs-ko:
-    name: Build BakaSU SUSFS kernelsu.ko (latest commit + Samsung compat)
+  build-bakasu-35292-ko:
+    name: Build BakaSU kernelsu.ko 35292 (latest commit + Samsung compat)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone BakaSU latest + Samsung patch + SUSFS build
+      - name: Clone BakaSU latest + Samsung patch + build
         shell: bash
         run: |
           set -euo pipefail
@@ -94,46 +99,34 @@ jobs:
             CONFIG_KSU_SAMSUNG_DEFEX=y \
             CONFIG_KSU_TRACEPOINT_HOOK=y \
             CONFIG_KSU_MULTI_MANAGER_SUPPORT=y \
-            CONFIG_KSU_SUSFS=y \
-            CONFIG_KSU_SUSFS_SUS_PATH=y \
-            CONFIG_KSU_SUSFS_SUS_MOUNT=y \
-            CONFIG_KSU_SUSFS_SUS_KSTAT=y \
-            CONFIG_KSU_SUSFS_SPOOF_UNAME=y \
-            CONFIG_KSU_SUSFS_ENABLE_LOG=y \
-            CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y \
-            CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y \
-            CONFIG_KSU_SUSFS_OPEN_REDIRECT=y \
-            CONFIG_KSU_SUSFS_SUS_MAP=y \
-            CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y \
             CONFIG_DEBUG_INFO_BTF_MODULES=
           ls -l kernelsu.ko
-          echo "--- verify SUSFS actually compiled in ---"
-          grep -a -c "susfs" kernelsu.ko || { echo "FATAL: susfs strings missing"; exit 1; }
-          grep -a -o "add_sus_path" kernelsu.ko | head -1
-          grep -a -o "dynamic manager" kernelsu.ko | head -1
-          echo "SUSFS_KO_OK"
+          echo "--- sanity: hook backend + symbol check must have passed above ---"
+          test -s kernelsu.ko || { echo "FATAL: kernelsu.ko missing"; exit 1; }
+          python3 -c "d=open('kernelsu.ko','rb').read(); assert b'kernelsu' in d, 'FATAL: ko looks wrong'; print('ko size', len(d)); assert b'susfs' not in d, 'UNEXPECTED: susfs compiled in'"
+          echo "BAKASU_35292_KO_OK"
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cp kernelsu.ko "$GITHUB_WORKSPACE/artifacts/android15-6.6_kernelsu.ko"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bakasu-ko-susfs
+          name: bakasu-ko-35292
           path: artifacts/*.ko
 
   build-apk:
-    name: Assemble BakaSU-SUSFS APK (v9 + BakaSU)
-    needs: [build-ko, build-bakasu-susfs-ko]
+    name: Assemble BakaSU-35292 APK (v9 + BakaSU)
+    needs: [build-ko, build-bakasu-35292-ko]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
-          name: dfroot-ko-bakasu-susfs
+          name: dfroot-ko-baka35292
           path: ko
       - uses: actions/download-artifact@v4
         with:
-          name: bakasu-ko-susfs
+          name: bakasu-ko-35292
           path: bakasu-ko
 
       - uses: actions/setup-java@v4
@@ -142,7 +135,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Fetch stock DFRoot 4.7, apply unified patches, embed v9 + BakaSU-SUSFS
+      - name: Fetch stock DFRoot 4.7, apply unified patches, embed v9 + BakaSU-35292
         shell: bash
         run: |
           set -euo pipefail
@@ -173,15 +166,15 @@ jobs:
           python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35292 ksud:', len(d), 'bytes')"
           ls -lh dfroot/app/src/main/jniLibs/arm64-v8a/
 
-          echo "--- assets: two managers + SUSFS bakasu kernelsu.ko ---"
+          echo "--- assets: two managers + bakasu 35292 kernelsu.ko ---"
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
           cp bakasu-ko/android15-6.6_kernelsu.ko dfroot/app/src/main/assets/kernelsu.ko
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_baka.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'org.bakasu.bakasu')>100, 'WRONG bakasu manager'; print('OK bakasu manager org.bakasu.bakasu x'+str(s.count(b'org.bakasu.bakasu')))"
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_v9.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'me.weishu.kernelsu')>10, 'WRONG v9 manager'; print('OK v9 manager me.weishu.kernelsu x'+str(s.count(b'me.weishu.kernelsu')))"
-          echo "--- verify embedded ko carries SUSFS ---"
-          python3 -c "d=open('dfroot/app/src/main/assets/kernelsu.ko','rb').read(); assert b'susfs' in d, 'FATAL: embedded ko has no susfs'; print('OK embedded ko contains susfs markers')"
+          echo "--- verify embedded ko ---"
+          python3 -c "d=open('dfroot/app/src/main/assets/kernelsu.ko','rb').read(); assert len(d)>100000, 'FATAL: embedded ko too small'; print('OK embedded ko', len(d), 'bytes')"
           ls -lh dfroot/app/src/main/assets/
 
           echo "--- embed unified dfroot.ko ---"
@@ -205,7 +198,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-NF-SUSFS-v1.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-NF-BakaSU35292-v1.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
@@ -219,6 +212,6 @@ jobs:
           git config user.email "ci@users.noreply.github.com"
           git add -f out/*.apk 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m "CI output: Unified NF SUSFS v1 APK (BakaSU latest commit + SUSFS, manager 35292)"
+            git commit -m "CI output: Unified NF BakaSU35292 v1 APK (BakaSU 6a9851e0 + Samsung compat, manager 35292)"
             git push
           fi
