@@ -190,15 +190,20 @@ jobs:
           else
             echo "compile_commands.json missing"
           fi
-          if ! strings -a kernelsu.ko | grep -q "Samsung KDP task-scoped credential"; then
-            echo 'FATAL: Samsung KDP marker missing, patch not compiled in'; exit 1
-          fi
-          if ! strings -a kernelsu.ko | grep -q "Samsung DEFEX"; then
-            echo 'FATAL: Samsung DEFEX marker missing'; exit 1
-          fi
-          if ! strings -a kernelsu.ko | grep -q "Samsung sucompat kprobes registered"; then
-            echo 'FATAL: RKP kprobe fallback marker missing'; exit 1
-          fi
+          strings -a kernelsu.ko > "$GITHUB_WORKSPACE/ko.strings"
+          echo "samsung strings in ko: $(grep -ci samsung "$GITHUB_WORKSPACE/ko.strings" || true)"
+          for marker in \
+            "Samsung KDP task-scoped credential" \
+            "Samsung DEFEX credential synchronization" \
+            "Samsung sucompat kprobes registered" \
+            "falling back to syscall kprobes"; do
+            if grep -qF "$marker" "$GITHUB_WORKSPACE/ko.strings"; then
+              echo "MARKER_OK: $marker"
+            else
+              echo "FATAL: marker missing: $marker"
+              exit 1
+            fi
+          done
           echo "SAMSUNG_COMPAT_MARKERS_OK"
           grep -a -o "447d4ce5138b9c7ad96c20bd207b4258078b2927dbf9afc2269b5731faf0b285" kernelsu.ko | head -1
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
