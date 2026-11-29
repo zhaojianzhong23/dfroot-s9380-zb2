@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/build_finasu_samsung_ko.yml'
       - 'patch/finasu/finasu_samsung_kdp_defex.patch'
+      - 'patch/finasu/fix_hook_verify.patch'
       - 'TRIGGER_FINASU_KO'
 
 permissions:
@@ -35,6 +36,11 @@ jobs:
           echo "PATCH_APPLIED_OK"
           grep -n 'KSU_SAMSUNG_KDP' kernel/Kconfig | head -3
           grep -n 'samsung_kdp.o' kernel/Kbuild | head -3
+          git apply --check "$GITHUB_WORKSPACE/patch/finasu/fix_hook_verify.patch"
+          git apply "$GITHUB_WORKSPACE/patch/finasu/fix_hook_verify.patch"
+          echo "HOOK_VERIFY_PATCH_APPLIED_OK"
+          grep -n 'read-back mismatch' kernel/hook/arm64/syscall_hook.c | head -2
+          grep -n 'continuing registration' kernel/hook/syscall_hook_manager.c | head -2
 
       - name: Build kernelsu.ko with trusted FinaSU manager signature
         shell: bash

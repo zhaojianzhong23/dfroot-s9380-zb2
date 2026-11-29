@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/build_unified_apk.yml'
       - 'patch/unified/**'
+      - 'patch/finasu/**'
       - 'assets/finasu_v171.apk'
       - 'TRIGGER_UNIFIED'
 
@@ -124,6 +125,11 @@ jobs:
           git apply --check "$GITHUB_WORKSPACE/patch/finasu/finasu_samsung_kdp_defex.patch"
           git apply "$GITHUB_WORKSPACE/patch/finasu/finasu_samsung_kdp_defex.patch"
           echo "FINASU_PATCH_APPLIED_OK"
+          git apply --check "$GITHUB_WORKSPACE/patch/finasu/fix_hook_verify.patch"
+          git apply "$GITHUB_WORKSPACE/patch/finasu/fix_hook_verify.patch"
+          echo "HOOK_VERIFY_PATCH_APPLIED_OK"
+          grep -n 'read-back mismatch' kernel/hook/arm64/syscall_hook.c | head -2
+          grep -n 'continuing registration' kernel/hook/syscall_hook_manager.c | head -2
           cd /tmp/fina/kernel
           export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
           make -j"$(nproc)" \
@@ -245,7 +251,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-v6.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-S9380-ZB2-Unified-v7.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
