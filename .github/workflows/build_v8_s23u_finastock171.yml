@@ -314,7 +314,27 @@ jobs:
           git config user.name "ci"
           git config user.email "ci@users.noreply.github.com"
           git add -f out/*.apk 2>/dev/null || true
-          if ! git diff --cached --quiet; then
-            git commit -m "CI output: Unified v7 S23U (android13-5.15, FinaSU hook-verify patch)"
-            git push
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
           fi
+          git commit -q -m "CI output: Unified v8 S23U (android13-5.15, STOCK FinaSU v1.7.1 driver)"
+          # Several S23U pipelines often finish within seconds of each other and
+          # race for main; retry with a rebase instead of failing the whole build.
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            if ! git rebase -X theirs --quiet origin/main; then
+              git rebase --abort || true
+              git reset --soft origin/main
+              git add -f out/*.apk
+              git commit -q -m "CI output: Unified v8 S23U (android13-5.15, STOCK FinaSU v1.7.1 driver)" || true
+            fi
+            if git push --quiet origin HEAD:main; then
+              echo "PUSH_OK attempt $attempt"
+              exit 0
+            fi
+            echo "push attempt $attempt rejected, retrying"
+            sleep 10
+          done
+          echo "FATAL: could not push output after 5 attempts"
+          exit 1
