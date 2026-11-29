@@ -23,6 +23,16 @@
 #define DFROOT_KMI "android15-6.6"
 #endif
 
+/* finasu flavour driver source.
+ *  0 (default): let the bundled FinaSU ksud load its OWN embedded kernelsu.ko.
+ *     This is the configuration that works on S23U (df.root 4.5 path).
+ *  1: stage an externally built FinaSU kernelsu.ko from assets, insmod it, then
+ *     late-load so the daemon sees has_kernelsu()=true and skips its embedded
+ *     copy. Used by the v8 A/B package that tests a stock FinaSU v1.7.1 build. */
+#ifndef DFROOT_FINASU_SELF_KO
+#define DFROOT_FINASU_SELF_KO 0
+#endif
+
 /* Unified bootstrap for df.root.unified.
  * Flavor selected in the UI is stored in prefs as name="flavor">v9< or >bakasu<.
  *  - bakasu : stage the Samsung-patched BakaSU kernelsu.ko, insmod it, then
@@ -282,11 +292,11 @@ int main(void)
     touch("/dev/dfm5");
     int is_bakasu  = (strcmp(flavor, "bakasu") == 0);
     int is_finasu  = (strcmp(flavor, "finasu") == 0);
-    /* finasu: use the FinaSU ksud's OWN embedded Sui ko (the one that ran 8/8
-     * features on this S23U via df.root 4.5 "DFRoot" dropdown entry). No external
-     * insmod any more - a self-built ko is not the driver the FinaSU manager
-     * expects, which is what left the manager stuck on a blank first screen. */
-    int use_samsung_ko = is_bakasu;
+    /* finasu: by default use the FinaSU ksud's OWN embedded ko (the path that
+     * works on S23U). A build can override DFROOT_FINASU_SELF_KO=1 to instead
+     * insmod an externally built FinaSU ko - that is what the v8 experiment
+     * does to A/B test a stock FinaSU v1.7.1 driver. */
+    int use_samsung_ko = is_bakasu || (is_finasu && DFROOT_FINASU_SELF_KO);
 
     /* auto-reinstall the selected manager APK if the user uninstalled it.
      * ExploitRunner stages the correct flavor's manager to MGR_APK. */
