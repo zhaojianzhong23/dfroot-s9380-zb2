@@ -282,7 +282,11 @@ int main(void)
     touch("/dev/dfm5");
     int is_bakasu  = (strcmp(flavor, "bakasu") == 0);
     int is_finasu  = (strcmp(flavor, "finasu") == 0);
-    int use_samsung_ko = is_bakasu || is_finasu;
+    /* finasu: use the FinaSU ksud's OWN embedded Sui ko (the one that ran 8/8
+     * features on this S23U via df.root 4.5 "DFRoot" dropdown entry). No external
+     * insmod any more - a self-built ko is not the driver the FinaSU manager
+     * expects, which is what left the manager stuck on a blank first screen. */
+    int use_samsung_ko = is_bakasu;
 
     /* auto-reinstall the selected manager APK if the user uninstalled it.
      * ExploitRunner stages the correct flavor's manager to MGR_APK. */
@@ -339,6 +343,13 @@ int main(void)
     if (late_rc == 0 || ko_loaded) {
         touch("/dev/dfm6");
         touch("/dev/dfm9");
+        /* finasu: register the bundled manager's signature with the kernel so a
+         * manager newer than the one the ko was built against is still trusted.
+         * Best effort - older ksud builds reject the subcommand. */
+        if (is_finasu && access(MGR_APK, F_OK) == 0) {
+            run_ctx(NULL, (char *[]){ KSUD_STAGE, "kernel", "dynamic-manager",
+                "set-apk", MGR_APK, NULL });
+        }
         launch_manager(su_manager);
         if (soft_reboot) {
             while (late_load_running()) sleep(1);
