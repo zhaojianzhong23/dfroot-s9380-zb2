@@ -322,24 +322,6 @@ int main(void)
             "--package-name", su_manager, NULL });
     }
 
-    /* FinaSU jailbreak late-load never runs post-fs-data, so the dynamic-manager
-     * table is never replayed and track_throne_force() never fires. The result:
-     * root works but no app is crowned, so the manager reports "not installed".
-     * Push the bundled FinaSU manager certificate explicitly. ksu_dynamic_manager_set()
-     * sets need_rescan for any valid sign, which calls track_throne_force(): the
-     * kernel re-scans /data/app, matches the preset cert and crowns me.yuki.fina.
-     * Hash must match the ko preset (KSU_EXPECTED_HASH). Idempotent + root-only
-     * ioctl; failure here is non-fatal to root. */
-    if (is_finasu && ko_loaded) {
-        touch("/dev/dfmf1");
-        if (run_ctx(NULL, (char *[]){ KSUD_STAGE, "dynamic", "set-hash", "716",
-            "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458",
-            NULL }) == 0)
-            touch("/dev/dfmf2");
-        else
-            touch("/dev/dfmfw");
-    }
-
     /* late-load can return nonzero from unsupported optional commands (e.g.
      * SuSFS) even though root works. Trust the ko-load marker for BakaSU. */
     if (late_rc == 0 || ko_loaded) {
