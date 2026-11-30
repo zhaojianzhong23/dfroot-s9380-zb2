@@ -1,0 +1,1543 @@
+diff --git a/kernel/Kbuild b/kernel/Kbuild
+index 1e96b9af..0f971891 100644
+--- a/kernel/Kbuild
++++ b/kernel/Kbuild
+@@ -1,5 +1,8 @@
+ kernelsu-objs := core/init.o
+ 
++kernelsu-objs += compat/samsung_kdp.o
++kernelsu-objs += compat/samsung_defex.o
++
+ ifeq ($(CONFIG_KSU),y)
+ ifneq ($(CONFIG_KALLSYMS_ALL),y)
+ $(error Built-in KernelSU requires CONFIG_KALLSYMS_ALL=y for runtime data symbols such as sys_call_table)
+@@ -92,7 +95,18 @@ ccflags-y += -DCONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=1
+ endif
+ endif
+ 
++# Samsung KDP/DEFEX/RKP compatibility. Off by default so non-Samsung targets keep
++# the stock credential and syscall-table paths; build with KSU_SAMSUNG_COMPAT=1.
++KSU_SAMSUNG_COMPAT ?= 0
++ifneq ($(KSU_SAMSUNG_COMPAT),0)
++ccflags-y += -DCONFIG_KSU_SAMSUNG_KDP=1
++ccflags-y += -DCONFIG_KSU_SAMSUNG_RKP=1
++ccflags-y += -DCONFIG_KSU_SAMSUNG_DEFEX=1
++$(info -- Samsung KDP/DEFEX/RKP compatibility enabled)
++endif
++
+ ccflags-y += -I$(srctree)/security/selinux -I$(srctree)/security/selinux/include
++ccflags-y += -I$(objtree)/security/selinux -I$(objtree)/security/selinux/include
+ ccflags-y += -I$(objtree)/security/selinux -include $(srctree)/include/uapi/asm-generic/errno.h
+ 
+ ifneq ($(KBUILD_EXTMOD),)
+diff --git a/kernel/Kconfig b/kernel/Kconfig
+index 6b834f60..cd33abe1 100644
+--- a/kernel/Kconfig
++++ b/kernel/Kconfig
+@@ -43,6 +43,32 @@ config KSU_DEBUG
+ 	help
+ 	  Enable KernelSU debug mode.
+ 
++config KSU_SAMSUNG_KDP
++	bool "Samsung KDP credential compatibility"
++	depends on KSU
++	default n
++	help
++	  Release credentials through kdp_usecount_dec_and_test() and install new
++	  credentials via prepare_ro_creds() plus kdp_assign_pgd(). Required on
++	  Samsung kernels where KDP protects cred refcounts and page tables.
++
++config KSU_SAMSUNG_RKP
++	bool "Samsung RKP syscall-table fallback"
++	depends on KSU
++	default n
++	help
++	  Samsung RKP rejects writes to unused syscall-table slots. When the
++	  dispatcher slot cannot be installed, fall back to kprobe-based sucompat
++	  and a setresuid kretprobe instead of disabling the whole hook manager.
++
++config KSU_SAMSUNG_DEFEX
++	bool "Samsung DEFEX compatibility"
++	depends on KSU
++	default n
++	help
++	  Keep DEFEX's per-task credential record in sync after a UID transition
++	  and allow the current KSU-domain task through task_defex_enforce().
++
+ config KSU_DISABLE_MANAGER
+ 	bool "Disable KernelSU manager integration"
+ 	depends on KSU
+diff --git a/kernel/compat/samsung_defex.c b/kernel/compat/samsung_defex.c
+new file mode 100644
+index 00000000..aff8ea89
+--- /dev/null
++++ b/kernel/compat/samsung_defex.c
+@@ -0,0 +1,103 @@
++#include <linux/cred.h>
++#include <linux/errno.h>
++#include <linux/kprobes.h>
++#include <linux/sched.h>
++
++#include "compat/samsung_defex.h"
++#include "infra/symbol_resolver.h"
++#include "klog.h"
++#include "selinux/selinux.h"
++
++#ifdef CONFIG_KSU_SAMSUNG_DEFEX
++typedef void (*defex_get_task_creds_t)(struct task_struct *task, unsigned int *uid, unsigned int *fsuid,
++                                       unsigned int *egid, unsigned short *cred_flags);
++typedef int (*defex_set_task_creds_t)(struct task_struct *task, unsigned int uid, unsigned int fsuid, unsigned int egid,
++                                      unsigned short cred_flags);
++
++static defex_get_task_creds_t defex_get_task_creds;
++static defex_set_task_creds_t defex_set_task_creds;
++static bool defex_enforce_hooked;
++
++static int ksu_samsung_defex_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    struct task_struct *task = (struct task_struct *)regs->regs[0];
++
++    (void)probe;
++    if (task == current && current_uid().val == 0 && is_ksu_domain())
++        regs->regs[0] = 0;
++
++    return 0;
++}
++
++static struct kprobe defex_enforce_kprobe = {
++    .symbol_name = "task_defex_enforce",
++    .pre_handler = ksu_samsung_defex_pre_handler,
++};
++#endif
++
++int ksu_samsung_defex_init(void)
++{
++#ifdef CONFIG_KSU_SAMSUNG_DEFEX
++    int ret;
++
++    defex_get_task_creds = (defex_get_task_creds_t)ksu_resolve_symbol_for_functable_hook("get_task_creds");
++    defex_set_task_creds = (defex_set_task_creds_t)ksu_resolve_symbol_for_functable_hook("set_task_creds");
++    if (!defex_get_task_creds || !defex_set_task_creds) {
++        pr_err("Samsung DEFEX credential functions unavailable\n");
++        return -ENOENT;
++    }
++
++    ret = register_kprobe(&defex_enforce_kprobe);
++    if (ret) {
++        pr_err("Samsung DEFEX enforce hook unavailable: %d\n", ret);
++        return ret;
++    }
++    defex_enforce_hooked = true;
++
++    pr_info("Samsung DEFEX credential synchronization and KSU-task bypass enabled\n");
++#endif
++    return 0;
++}
++
++void ksu_samsung_defex_exit(void)
++{
++#ifdef CONFIG_KSU_SAMSUNG_DEFEX
++    if (defex_enforce_hooked) {
++        unregister_kprobe(&defex_enforce_kprobe);
++        defex_enforce_hooked = false;
++    }
++#endif
++}
++
++void ksu_samsung_defex_sync_current(void)
++{
++#ifdef CONFIG_KSU_SAMSUNG_DEFEX
++    const struct cred *cred = current_cred();
++    unsigned int stored_uid;
++    unsigned int stored_fsuid;
++    unsigned int stored_egid;
++    unsigned short cred_flags;
++    int ret;
++
++    // DEFEX is optional: without its helpers the record cannot be synchronized,
++    // and that is reported once at init instead of faulting on every escape.
++    if (!defex_get_task_creds || !defex_set_task_creds)
++        return;
++
++    defex_get_task_creds(current, &stored_uid, &stored_fsuid, &stored_egid, &cred_flags);
++
++    if (__kuid_val(cred->euid) == 0 && __kuid_val(cred->fsuid) == 0 && __kgid_val(cred->egid) == 0) {
++        stored_uid = 1;
++        stored_fsuid = 1;
++        stored_egid = 1;
++    } else {
++        stored_uid = __kuid_val(cred->euid);
++        stored_fsuid = __kuid_val(cred->fsuid);
++        stored_egid = __kgid_val(cred->egid);
++    }
++
++    ret = defex_set_task_creds(current, stored_uid, stored_fsuid, stored_egid, cred_flags);
++    if (ret)
++        pr_err("Samsung DEFEX credential synchronization failed: %d\n", ret);
++#endif
++}
+diff --git a/kernel/compat/samsung_defex.h b/kernel/compat/samsung_defex.h
+new file mode 100644
+index 00000000..f635af65
+--- /dev/null
++++ b/kernel/compat/samsung_defex.h
+@@ -0,0 +1,8 @@
++#ifndef __KSU_SAMSUNG_DEFEX_H
++#define __KSU_SAMSUNG_DEFEX_H
++
++int ksu_samsung_defex_init(void);
++void ksu_samsung_defex_exit(void);
++void ksu_samsung_defex_sync_current(void);
++
++#endif
+diff --git a/kernel/compat/samsung_kdp.c b/kernel/compat/samsung_kdp.c
+new file mode 100644
+index 00000000..366577ed
+--- /dev/null
++++ b/kernel/compat/samsung_kdp.c
+@@ -0,0 +1,196 @@
++#include <linux/completion.h>
++#include <linux/cred.h>
++#include <linux/errno.h>
++#include <linux/rcupdate.h>
++#include <linux/sched.h>
++#include <linux/sched/task.h>
++#include <linux/sched/user.h>
++#include <linux/user_namespace.h>
++#include <linux/version.h>
++#include <linux/workqueue.h>
++
++#include "infra/symbol_resolver.h"
++#include "ksu_samsung_kdp.h"
++#include "klog.h"
++
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++enum samsung_kdp_cred_command {
++    SAMSUNG_KDP_COPY_CREDS = 0,
++};
++
++typedef struct cred *(*prepare_ro_creds_t)(struct cred *cred, int command, u64 task);
++typedef void (*kdp_assign_pgd_t)(struct task_struct *task);
++typedef unsigned int (*kdp_usecount_dec_and_test_t)(struct cred *cred);
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++// 6.6 renamed the accounting namespace from enum ucount_type to enum rlimit_type.
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
++typedef long (*inc_rlimit_ucounts_t)(struct ucounts *ucounts, enum rlimit_type type, long value);
++typedef bool (*dec_rlimit_ucounts_t)(struct ucounts *ucounts, enum rlimit_type type, long value);
++#else
++typedef long (*inc_rlimit_ucounts_t)(struct ucounts *ucounts, enum ucount_type type, long value);
++typedef bool (*dec_rlimit_ucounts_t)(struct ucounts *ucounts, enum ucount_type type, long value);
++#endif
++#endif
++
++struct samsung_kdp_commit_work {
++    struct work_struct work;
++    struct completion completion;
++    struct task_struct *target;
++    const struct cred *old_cred;
++    struct cred *rw_cred;
++    int result;
++};
++
++static prepare_ro_creds_t prepare_ro_creds_fn;
++static kdp_assign_pgd_t kdp_assign_pgd_fn;
++static kdp_usecount_dec_and_test_t kdp_usecount_dec_and_test_fn;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++static inc_rlimit_ucounts_t inc_rlimit_ucounts_fn;
++static dec_rlimit_ucounts_t dec_rlimit_ucounts_fn;
++#endif
++
++static void samsung_kdp_commit_worker(struct work_struct *work)
++{
++    struct samsung_kdp_commit_work *commit_work = container_of(work, struct samsung_kdp_commit_work, work);
++    struct task_struct *target = commit_work->target;
++    const struct cred *old_cred = commit_work->old_cred;
++    const struct cred *target_cred;
++    const struct cred *target_real_cred;
++    struct cred *ro_cred;
++    bool user_changed;
++
++    if (!uid_eq(current_euid(), GLOBAL_ROOT_UID)) {
++        commit_work->result = -EPERM;
++        goto out;
++    }
++
++    target_cred = rcu_access_pointer(target->cred);
++    target_real_cred = rcu_access_pointer(target->real_cred);
++    if (target_cred != old_cred || target_real_cred != old_cred) {
++        commit_work->result = -EBUSY;
++        goto out;
++    }
++
++    ro_cred = prepare_ro_creds_fn(commit_work->rw_cred, SAMSUNG_KDP_COPY_CREDS, (u64)target);
++    if (!ro_cred) {
++        commit_work->result = -EIO;
++        goto out;
++    }
++
++    user_changed = ro_cred->user != old_cred->user;
++    if (user_changed) {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++        inc_rlimit_ucounts_fn(ro_cred->ucounts, UCOUNT_RLIMIT_NPROC, 1);
++#else
++        atomic_inc(&ro_cred->user->processes);
++#endif
++    }
++
++    rcu_assign_pointer(target->real_cred, ro_cred);
++    rcu_assign_pointer(target->cred, ro_cred);
++    kdp_assign_pgd_fn(target);
++
++    if (user_changed) {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++        dec_rlimit_ucounts_fn(old_cred->ucounts, UCOUNT_RLIMIT_NPROC, 1);
++#else
++        atomic_dec(&old_cred->user->processes);
++#endif
++    }
++
++    abort_creds(commit_work->rw_cred);
++    commit_work->rw_cred = NULL;
++    ksu_put_cred(old_cred);
++    ksu_put_cred(old_cred);
++    commit_work->result = 0;
++
++    pr_info("Samsung KDP task-scoped credential install pid=%d uid=%u euid=%u\n", task_pid_nr(target),
++            __kuid_val(ro_cred->uid), __kuid_val(ro_cred->euid));
++out:
++    complete(&commit_work->completion);
++}
++#endif
++
++void ksu_samsung_kdp_put_cred(const struct cred *cred)
++{
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++    struct cred *mutable_cred = (struct cred *)cred;
++
++    // The vendor helpers are optional: if this kernel does not export them the
++    // layer stays disabled and we must keep the stock refcount path working.
++    if (!kdp_usecount_dec_and_test_fn) {
++        put_cred(cred);
++        return;
++    }
++
++    if (mutable_cred && kdp_usecount_dec_and_test_fn(mutable_cred))
++        __put_cred(mutable_cred);
++#else
++    put_cred(cred);
++#endif
++}
++
++int ksu_samsung_kdp_init(void)
++{
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++    prepare_ro_creds_fn = (prepare_ro_creds_t)ksu_resolve_symbol_for_functable_hook("prepare_ro_creds");
++    kdp_assign_pgd_fn = (kdp_assign_pgd_t)ksu_resolve_symbol_for_functable_hook("kdp_assign_pgd");
++    kdp_usecount_dec_and_test_fn = (kdp_usecount_dec_and_test_t)ksu_resolve_symbol_for_functable_hook(
++        "kdp_usecount_dec_and_test");
++    if (!prepare_ro_creds_fn || !kdp_assign_pgd_fn || !kdp_usecount_dec_and_test_fn) {
++        pr_err("Samsung KDP credential functions unavailable\n");
++        return -ENOENT;
++    }
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++    inc_rlimit_ucounts_fn = (inc_rlimit_ucounts_t)ksu_resolve_symbol_for_functable_hook("inc_rlimit_ucounts");
++    dec_rlimit_ucounts_fn = (dec_rlimit_ucounts_t)ksu_resolve_symbol_for_functable_hook("dec_rlimit_ucounts");
++    if (!inc_rlimit_ucounts_fn || !dec_rlimit_ucounts_fn) {
++        pr_err("Samsung KDP ucounts functions unavailable\n");
++        return -ENOENT;
++    }
++#endif
++
++    pr_info("Samsung KDP task-scoped credential and native PGD path enabled\n");
++#endif
++    return 0;
++}
++
++void ksu_samsung_kdp_exit(void)
++{
++}
++
++int ksu_samsung_kdp_commit_creds(struct cred *cred)
++{
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++    struct samsung_kdp_commit_work commit_work;
++    bool queued;
++
++    if (!cred)
++        return -EINVAL;
++
++    // Not all Samsung kernels expose prepare_ro_creds()/kdp_assign_pgd().
++    // Without them there is nothing to translate, so use the stock path.
++    if (!prepare_ro_creds_fn || !kdp_assign_pgd_fn)
++        return commit_creds(cred);
++
++    INIT_WORK(&commit_work.work, samsung_kdp_commit_worker);
++    init_completion(&commit_work.completion);
++    commit_work.target = current;
++    commit_work.old_cred = current_real_cred();
++    commit_work.rw_cred = cred;
++    commit_work.result = -EIO;
++
++    get_task_struct(commit_work.target);
++    queued = schedule_work(&commit_work.work);
++    if (!queued) {
++        put_task_struct(commit_work.target);
++        return -EBUSY;
++    }
++
++    wait_for_completion(&commit_work.completion);
++    put_task_struct(commit_work.target);
++    return commit_work.result;
++#else
++    return commit_creds(cred);
++#endif
++}
+diff --git a/kernel/core/init.c b/kernel/core/init.c
+index c6c1e41e..56b66b32 100644
+--- a/kernel/core/init.c
++++ b/kernel/core/init.c
+@@ -42,6 +42,8 @@
+ #include "feature/uts_view.h"
+ #include "feature/mount_view_filter.h"
+ #include "infra/symbol_resolver.h"
++#include "compat/samsung_defex.h"
++#include "ksu_samsung_kdp.h"
+ #include "preinit/preinit.h"
+ 
+ #if defined(__x86_64__) && !defined(CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER)
+@@ -147,24 +149,40 @@ int __init kernelsu_init(void)
+ 
+     pr_info("KernelSU version: %s\n", KSU_VERSION_FULL);
+ 
++    // The Samsung compatibility layer resolves kernel symbols, so the resolver
++    // has to be live before either it or prepare_creds() runs.
++    ksu_init_symbol_resolver();
++
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++    pr_info("Samsung KDP credential reference handling enabled\n");
++#endif
++    ret = ksu_samsung_kdp_init();
++    if (ret)
++        pr_warn("Samsung KDP compatibility unavailable (%d), keeping stock cred path\n", ret);
++
+     ksu_cred = prepare_creds();
+     if (!ksu_cred) {
+         pr_err("prepare cred failed!\n");
++        ksu_samsung_kdp_exit();
+         return -ENOSYS;
+     }
+ 
+     ret = ksu_selinux_inode_init();
+     if (ret) {
+-        put_cred(ksu_cred);
++        ksu_put_cred(ksu_cred);
+         ksu_cred = NULL;
++        ksu_samsung_kdp_exit();
+         return ret;
+     }
+ 
++    ret = ksu_samsung_defex_init();
++    if (ret)
++        pr_warn("Samsung DEFEX compatibility unavailable (%d), continuing without it\n", ret);
++
+ #ifdef CONFIG_KSU_SUSFS
+     susfs_init();
+ #endif
+ 
+-    ksu_init_symbol_resolver();
+ #ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+     ret = ksu_syscall_table_init();
+     if (ret) {
+@@ -324,7 +342,9 @@ void __exit kernelsu_exit(void)
+     ksu_feature_exit();
+     ksu_module_blacklist_exit();
+ 
+-    put_cred(ksu_cred);
++    ksu_samsung_defex_exit();
++    ksu_put_cred(ksu_cred);
++    ksu_samsung_kdp_exit();
+ }
+ 
+ #if NEED_OWN_STACKPROTECTOR
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+index 878eb37a..fee908df 100644
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -1,313 +1,313 @@
+-#include "linux/file.h"
+-#include "linux/fcntl.h"
+-#include "linux/namei.h"
+-#include <linux/compiler_types.h>
+-#include <linux/preempt.h>
+-#include <linux/printk.h>
+-#include <linux/mm.h>
+-#include <linux/pgtable.h>
+-#include <linux/uaccess.h>
+-#include <asm/current.h>
+-#include <linux/cred.h>
+-#include <linux/fs.h>
+-#include <linux/types.h>
+-#include <linux/version.h>
+-#include <linux/sched/task_stack.h>
+-#include <linux/ptrace.h>
+-#ifdef CONFIG_KSU_SUSFS
+-#include <linux/susfs_def.h>
+-#endif
+-
+-#include "arch.h"
+-#include "policy/allowlist.h"
+-#include "policy/feature.h"
+-#include "klog.h" // IWYU pragma: keep
+-#include "runtime/ksud.h"
+-#include "feature/sucompat.h"
+-#include "policy/app_profile.h"
+-#include "hook/syscall_hook.h"
+-#include "supercall/supercall.h"
+-#include "sulog/event.h"
+-#include "ksu.h"
+-#include "util.h"
+-
+-#define SU_PATH "/system/bin/su"
+-#define SH_PATH "/system/bin/sh"
+-
+-#ifdef CONFIG_KSU_SUSFS
+-DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);
+-#else
+-bool ksu_su_compat_enabled __read_mostly = true;
+-#endif
+-
+-static int su_compat_feature_get(u64 *value)
+-{
+-#ifdef CONFIG_KSU_SUSFS
+-    *value = static_key_enabled(&ksu_su_compat_enabled);
+-#else
+-    *value = ksu_su_compat_enabled ? 1 : 0;
+-#endif
+-    return 0;
+-}
+-
+-static int su_compat_feature_set(u64 value)
+-{
+-    bool enable = value != 0;
+-#ifdef CONFIG_KSU_SUSFS
+-    if (enable)
+-        static_branch_enable(&ksu_su_compat_enabled);
+-    else
+-        static_branch_disable(&ksu_su_compat_enabled);
+-#else
+-    ksu_su_compat_enabled = enable;
+-#endif
+-    pr_info("su_compat: set to %d\n", enable);
+-    return 0;
+-}
+-
+-static const struct ksu_feature_handler su_compat_handler = {
+-    .feature_id = KSU_FEATURE_SU_COMPAT,
+-    .name = "su_compat",
+-    .get_handler = su_compat_feature_get,
+-    .set_handler = su_compat_feature_set,
+-};
+-
+-#ifdef CONFIG_KSU_SUSFS
+-void ksu_sucompat_mark_no_su(void)
+-{
+-    susfs_set_current_proc_no_su();
+-}
+-#endif
+-
+-static char __user *ksud_user_path(void)
+-{
+-    static const char ksud_path[] = KSUD_PATH;
+-
+-    return userspace_stack_buffer(ksud_path, sizeof(ksud_path));
+-}
+-
+-static char __user *empty_user_path(void)
+-{
+-    return userspace_stack_buffer("", sizeof(""));
+-}
+-
+-static const char su_path[] = SU_PATH;
+-
+-static bool is_ksud_exists()
+-{
+-    struct path path;
+-
+-    if (kern_path(KSUD_PATH, 0, &path) < 0) {
+-        return false;
+-    }
+-    path_put(&path);
+-    return true;
+-}
+-
+-long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
+-{
+-    const char __user **filename_user, *orig_filename;
+-    long ret;
+-    const struct cred *old_cred;
+-
+-#ifdef CONFIG_KSU_SUSFS
+-    if (unlikely(susfs_is_current_proc_no_su()))
+-        goto do_orig_facessat;
+-#endif
+-
+-    if (!ksu_is_allow_uid_for_current(current_uid().val)) {
+-        goto do_orig_facessat;
+-    }
+-
+-    filename_user = (const char __user **)&PT_REGS_PARM2(regs);
+-
+-    char path[sizeof(su_path) + 1];
+-    memset(path, 0, sizeof(path));
+-    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+-
+-    if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
+-        old_cred = override_creds(ksu_cred);
+-        if (is_ksud_exists()) {
+-            pr_info("faccessat su->ksud!\n");
+-            orig_filename = *filename_user;
+-            *filename_user = ksud_user_path();
+-            ret = ksu_syscall_table[orig_nr](regs);
+-            revert_creds(old_cred);
+-            *filename_user = orig_filename;
+-            return ret;
+-        } else {
+-            revert_creds(old_cred);
+-        }
+-    }
+-
+-do_orig_facessat:
+-    return ksu_syscall_table[orig_nr](regs);
+-}
+-
+-long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
+-{
+-    const char __user **filename_user, *orig_filename;
+-    long ret;
+-    const struct cred *old_cred;
+-
+-#ifdef CONFIG_KSU_SUSFS
+-    if (unlikely(susfs_is_current_proc_no_su()))
+-        goto do_orig_stat;
+-#endif
+-
+-    if (!ksu_is_allow_uid_for_current(current_uid().val)) {
+-        goto do_orig_stat;
+-    }
+-
+-    filename_user = (const char __user **)&PT_REGS_PARM2(regs);
+-
+-    char path[sizeof(su_path) + 1];
+-    memset(path, 0, sizeof(path));
+-    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+-
+-    if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
+-        old_cred = override_creds(ksu_cred);
+-        if (is_ksud_exists()) {
+-            pr_info("newfstatat su->ksud!\n");
+-            orig_filename = *filename_user;
+-            *filename_user = ksud_user_path();
+-            ret = ksu_syscall_table[orig_nr](regs);
+-            revert_creds(old_cred);
+-            *filename_user = orig_filename;
+-            return ret;
+-        } else {
+-            revert_creds(old_cred);
+-        }
+-    }
+-
+-do_orig_stat:
+-    return ksu_syscall_table[orig_nr](regs);
+-}
+-
+-static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
+-                                              const char __user *const __user *argv_user, unsigned long envp,
+-                                              bool execveat, int orig_nr, struct pt_regs *regs)
+-{
+-    const char __user *fn;
+-    struct ksu_sulog_pending_event *pending_sucompat = NULL;
+-    char path[sizeof(su_path) + 1];
+-    long ret, orig_regs[5];
+-    unsigned long addr;
+-    int su_fd = -1;
+-    int tmp_fd;
+-    struct file *ksud_file;
+-    const struct cred *old_cred;
+-
+-    if (execveat && ((int)PT_REGS_SYSCALL_PARM1(regs) != AT_FDCWD || (int)PT_REGS_PARM5(regs) != 0))
+-        goto do_orig_execve;
+-
+-    if (unlikely(!filename_user))
+-        goto do_orig_execve;
+-
+-#ifdef CONFIG_KSU_SUSFS
+-    if (unlikely(susfs_is_current_proc_no_su()))
+-        goto do_orig_execve;
+-#endif
+-
+-    if (!ksu_is_allow_uid_for_current(current_uid().val))
+-        goto do_orig_execve;
+-
+-    addr = untagged_addr((unsigned long)*filename_user);
+-    fn = (const char __user *)addr;
+-    memset(path, 0, sizeof(path));
+-
+-    ret = strncpy_from_user(path, fn, sizeof(path));
+-
+-    if (ret < 0) {
+-        pr_warn("Access filename when execve failed: %ld", ret);
+-        goto do_orig_execve;
+-    }
+-
+-    if (likely(memcmp(path, su_path, sizeof(su_path))))
+-        goto do_orig_execve;
+-
+-    pr_info("sys_execve su found\n");
+-
+-    tmp_fd = get_unused_fd_flags(O_CLOEXEC);
+-    if (tmp_fd < 0) {
+-        pr_err("alloc tmp fd err: %d\n", tmp_fd);
+-        goto do_orig_execve;
+-    }
+-
+-    old_cred = override_creds(ksu_cred);
+-    ksud_file = filp_open(KSUD_PATH, O_PATH, 0);
+-    revert_creds(old_cred);
+-    if (IS_ERR(ksud_file)) {
+-        pr_err("open ksud err: %ld\n", PTR_ERR(ksud_file));
+-        put_unused_fd(tmp_fd);
+-        goto do_orig_execve;
+-    }
+-
+-    fd_install(tmp_fd, ksud_file);
+-
+-    pending_sucompat = ksu_sulog_capture_sucompat(*filename_user, argv_user, GFP_KERNEL);
+-    // execve(file, argv, environ)
+-    // execveat(fd, file, argv, environ, flags)
+-    orig_regs[0] = PT_REGS_SYSCALL_PARM1(regs);
+-    orig_regs[1] = regs->__PT_PARM2_REG;
+-    orig_regs[2] = regs->__PT_PARM3_REG;
+-    orig_regs[3] = regs->__PT_SYSCALL_PARM4_REG;
+-    orig_regs[4] = regs->__PT_PARM5_REG;
+-    regs->__PT_PARM5_REG = AT_EMPTY_PATH;
+-    regs->__PT_SYSCALL_PARM4_REG = envp;
+-    regs->__PT_PARM3_REG = (unsigned long)argv_user;
+-    regs->__PT_PARM2_REG = empty_user_path();
+-    PT_REGS_SYSCALL_PARM1(regs) = tmp_fd;
+-
+-    ret = escape_with_root_profile();
+-    if (ret) {
+-        pr_err("escape_with_root_profile failed: %ld\n", ret);
+-    }
+-    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
+-
+-    ret = ksu_syscall_table[__NR_execveat](regs);
+-    if (ret < 0) {
+-        ksu_close_fd(tmp_fd);
+-        PT_REGS_SYSCALL_PARM1(regs) = orig_regs[0];
+-        regs->__PT_PARM2_REG = orig_regs[1];
+-        regs->__PT_PARM3_REG = orig_regs[2];
+-        regs->__PT_SYSCALL_PARM4_REG = orig_regs[3];
+-        regs->__PT_PARM5_REG = orig_regs[4];
+-    } else {
+-        // Only grant the scoped driver capability after the selected root
+-        // profile has been applied successfully.
+-        su_fd = ksu_install_su_fd();
+-        if (su_fd < 0) {
+-            pr_warn("install su session fd failed: %d\n", su_fd);
+-        }
+-    }
+-    return ret;
+-
+-do_orig_execve:
+-    return ksu_syscall_table[orig_nr](regs);
+-}
+-
+-long ksu_handle_execve_sucompat(const char __user **filename_user, int orig_nr, struct pt_regs *regs)
+-{
+-    return ksu_handle_execve_sucompat_common(filename_user, (const char __user *const __user *)PT_REGS_PARM2(regs),
+-                                             PT_REGS_PARM3(regs), false, orig_nr, regs);
+-}
+-
+-long ksu_handle_execveat_sucompat_regs(const char __user **filename_user, int orig_nr, struct pt_regs *regs)
+-{
+-    return ksu_handle_execve_sucompat_common(filename_user, (const char __user *const __user *)PT_REGS_PARM3(regs),
+-                                             PT_REGS_SYSCALL_PARM4(regs), true, orig_nr, regs);
+-}
+-
+-// sucompat: permitted process can execute 'su' to gain root access.
+-void __init ksu_sucompat_init()
+-{
+-    if (ksu_register_feature_handler(&su_compat_handler)) {
+-        pr_err("Failed to register su_compat feature handler\n");
+-    }
+-}
+-
+-void __exit ksu_sucompat_exit()
+-{
+-    ksu_unregister_feature_handler(KSU_FEATURE_SU_COMPAT);
+-}
++#include "linux/file.h"
++#include "linux/fcntl.h"
++#include "linux/namei.h"
++#include <linux/compiler_types.h>
++#include <linux/preempt.h>
++#include <linux/printk.h>
++#include <linux/mm.h>
++#include <linux/pgtable.h>
++#include <linux/uaccess.h>
++#include <asm/current.h>
++#include <linux/cred.h>
++#include <linux/fs.h>
++#include <linux/types.h>
++#include <linux/version.h>
++#include <linux/sched/task_stack.h>
++#include <linux/ptrace.h>
++#ifdef CONFIG_KSU_SUSFS
++#include <linux/susfs_def.h>
++#endif
++
++#include "arch.h"
++#include "policy/allowlist.h"
++#include "policy/feature.h"
++#include "klog.h" // IWYU pragma: keep
++#include "runtime/ksud.h"
++#include "feature/sucompat.h"
++#include "policy/app_profile.h"
++#include "hook/syscall_hook.h"
++#include "supercall/supercall.h"
++#include "sulog/event.h"
++#include "ksu.h"
++#include "util.h"
++
++#define SU_PATH "/system/bin/su"
++#define SH_PATH "/system/bin/sh"
++
++#ifdef CONFIG_KSU_SUSFS
++DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);
++#else
++bool ksu_su_compat_enabled __read_mostly = true;
++#endif
++
++static int su_compat_feature_get(u64 *value)
++{
++#ifdef CONFIG_KSU_SUSFS
++    *value = static_key_enabled(&ksu_su_compat_enabled);
++#else
++    *value = ksu_su_compat_enabled ? 1 : 0;
++#endif
++    return 0;
++}
++
++static int su_compat_feature_set(u64 value)
++{
++    bool enable = value != 0;
++#ifdef CONFIG_KSU_SUSFS
++    if (enable)
++        static_branch_enable(&ksu_su_compat_enabled);
++    else
++        static_branch_disable(&ksu_su_compat_enabled);
++#else
++    ksu_su_compat_enabled = enable;
++#endif
++    pr_info("su_compat: set to %d\n", enable);
++    return 0;
++}
++
++static const struct ksu_feature_handler su_compat_handler = {
++    .feature_id = KSU_FEATURE_SU_COMPAT,
++    .name = "su_compat",
++    .get_handler = su_compat_feature_get,
++    .set_handler = su_compat_feature_set,
++};
++
++#ifdef CONFIG_KSU_SUSFS
++void ksu_sucompat_mark_no_su(void)
++{
++    susfs_set_current_proc_no_su();
++}
++#endif
++
++static char __user *ksud_user_path(void)
++{
++    static const char ksud_path[] = KSUD_PATH;
++
++    return userspace_stack_buffer(ksud_path, sizeof(ksud_path));
++}
++
++static char __user *empty_user_path(void)
++{
++    return userspace_stack_buffer("", sizeof(""));
++}
++
++static const char su_path[] = SU_PATH;
++
++static bool is_ksud_exists()
++{
++    struct path path;
++
++    if (kern_path(KSUD_PATH, 0, &path) < 0) {
++        return false;
++    }
++    path_put(&path);
++    return true;
++}
++
++long ksu_handle_faccessat_sucompat(int orig_nr, struct pt_regs *regs)
++{
++    const char __user **filename_user, *orig_filename;
++    long ret;
++    const struct cred *old_cred;
++
++#ifdef CONFIG_KSU_SUSFS
++    if (unlikely(susfs_is_current_proc_no_su()))
++        goto do_orig_facessat;
++#endif
++
++    if (!ksu_is_allow_uid_for_current(current_uid().val)) {
++        goto do_orig_facessat;
++    }
++
++    filename_user = (const char __user **)&PT_REGS_PARM2(regs);
++
++    char path[sizeof(su_path) + 1];
++    memset(path, 0, sizeof(path));
++    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
++
++    if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
++        old_cred = override_creds(ksu_cred);
++        if (is_ksud_exists()) {
++            pr_info("faccessat su->ksud!\n");
++            orig_filename = *filename_user;
++            *filename_user = ksud_user_path();
++            ret = ksu_syscall_table[orig_nr](regs);
++            revert_creds(old_cred);
++            *filename_user = orig_filename;
++            return ret;
++        } else {
++            revert_creds(old_cred);
++        }
++    }
++
++do_orig_facessat:
++    return ksu_syscall_table[orig_nr](regs);
++}
++
++long ksu_handle_stat_sucompat(int orig_nr, struct pt_regs *regs)
++{
++    const char __user **filename_user, *orig_filename;
++    long ret;
++    const struct cred *old_cred;
++
++#ifdef CONFIG_KSU_SUSFS
++    if (unlikely(susfs_is_current_proc_no_su()))
++        goto do_orig_stat;
++#endif
++
++    if (!ksu_is_allow_uid_for_current(current_uid().val)) {
++        goto do_orig_stat;
++    }
++
++    filename_user = (const char __user **)&PT_REGS_PARM2(regs);
++
++    char path[sizeof(su_path) + 1];
++    memset(path, 0, sizeof(path));
++    strncpy_from_user_nofault(path, *filename_user, sizeof(path));
++
++    if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
++        old_cred = override_creds(ksu_cred);
++        if (is_ksud_exists()) {
++            pr_info("newfstatat su->ksud!\n");
++            orig_filename = *filename_user;
++            *filename_user = ksud_user_path();
++            ret = ksu_syscall_table[orig_nr](regs);
++            revert_creds(old_cred);
++            *filename_user = orig_filename;
++            return ret;
++        } else {
++            revert_creds(old_cred);
++        }
++    }
++
++do_orig_stat:
++    return ksu_syscall_table[orig_nr](regs);
++}
++
++static long ksu_handle_execve_sucompat_common(const char __user **filename_user,
++                                              const char __user *const __user *argv_user, unsigned long envp,
++                                              bool execveat, int orig_nr, struct pt_regs *regs)
++{
++    const char __user *fn;
++    struct ksu_sulog_pending_event *pending_sucompat = NULL;
++    char path[sizeof(su_path) + 1];
++    long ret, orig_regs[5];
++    unsigned long addr;
++    int su_fd = -1;
++    int tmp_fd;
++    struct file *ksud_file;
++    const struct cred *old_cred;
++
++    if (execveat && ((int)PT_REGS_SYSCALL_PARM1(regs) != AT_FDCWD || (int)PT_REGS_PARM5(regs) != 0))
++        goto do_orig_execve;
++
++    if (unlikely(!filename_user))
++        goto do_orig_execve;
++
++#ifdef CONFIG_KSU_SUSFS
++    if (unlikely(susfs_is_current_proc_no_su()))
++        goto do_orig_execve;
++#endif
++
++    if (!ksu_is_allow_uid_for_current(current_uid().val))
++        goto do_orig_execve;
++
++    addr = untagged_addr((unsigned long)*filename_user);
++    fn = (const char __user *)addr;
++    memset(path, 0, sizeof(path));
++
++    ret = strncpy_from_user(path, fn, sizeof(path));
++
++    if (ret < 0) {
++        pr_warn("Access filename when execve failed: %ld", ret);
++        goto do_orig_execve;
++    }
++
++    if (likely(memcmp(path, su_path, sizeof(su_path))))
++        goto do_orig_execve;
++
++    pr_info("sys_execve su found\n");
++
++    tmp_fd = get_unused_fd_flags(O_CLOEXEC);
++    if (tmp_fd < 0) {
++        pr_err("alloc tmp fd err: %d\n", tmp_fd);
++        goto do_orig_execve;
++    }
++
++    old_cred = override_creds(ksu_cred);
++    ksud_file = filp_open(KSUD_PATH, O_PATH, 0);
++    revert_creds(old_cred);
++    if (IS_ERR(ksud_file)) {
++        pr_err("open ksud err: %ld\n", PTR_ERR(ksud_file));
++        put_unused_fd(tmp_fd);
++        goto do_orig_execve;
++    }
++
++    fd_install(tmp_fd, ksud_file);
++
++    pending_sucompat = ksu_sulog_capture_sucompat(*filename_user, argv_user, GFP_KERNEL);
++    // execve(file, argv, environ)
++    // execveat(fd, file, argv, environ, flags)
++    orig_regs[0] = PT_REGS_SYSCALL_PARM1(regs);
++    orig_regs[1] = regs->__PT_PARM2_REG;
++    orig_regs[2] = regs->__PT_PARM3_REG;
++    orig_regs[3] = regs->__PT_SYSCALL_PARM4_REG;
++    orig_regs[4] = regs->__PT_PARM5_REG;
++    regs->__PT_PARM5_REG = AT_EMPTY_PATH;
++    regs->__PT_SYSCALL_PARM4_REG = envp;
++    regs->__PT_PARM3_REG = (unsigned long)argv_user;
++    regs->__PT_PARM2_REG = empty_user_path();
++    PT_REGS_SYSCALL_PARM1(regs) = tmp_fd;
++
++    ret = escape_with_root_profile();
++    if (ret) {
++        pr_err("escape_with_root_profile failed: %ld\n", ret);
++    }
++    ksu_sulog_emit_pending(pending_sucompat, ret, GFP_KERNEL);
++
++    ret = ksu_syscall_table[__NR_execveat](regs);
++    if (ret < 0) {
++        ksu_close_fd(tmp_fd);
++        PT_REGS_SYSCALL_PARM1(regs) = orig_regs[0];
++        regs->__PT_PARM2_REG = orig_regs[1];
++        regs->__PT_PARM3_REG = orig_regs[2];
++        regs->__PT_SYSCALL_PARM4_REG = orig_regs[3];
++        regs->__PT_PARM5_REG = orig_regs[4];
++    } else {
++        // Only grant the scoped driver capability after the selected root
++        // profile has been applied successfully.
++        su_fd = ksu_install_su_fd();
++        if (su_fd < 0) {
++            pr_warn("install su session fd failed: %d\n", su_fd);
++        }
++    }
++    return ret;
++
++do_orig_execve:
++    return ksu_syscall_table[orig_nr](regs);
++}
++
++long ksu_handle_execve_sucompat(const char __user **filename_user, int orig_nr, struct pt_regs *regs)
++{
++    return ksu_handle_execve_sucompat_common(filename_user, (const char __user *const __user *)PT_REGS_PARM2(regs),
++                                             PT_REGS_PARM3(regs), false, orig_nr, regs);
++}
++
++long ksu_handle_execveat_sucompat_regs(const char __user **filename_user, int orig_nr, struct pt_regs *regs)
++{
++    return ksu_handle_execve_sucompat_common(filename_user, (const char __user *const __user *)PT_REGS_PARM3(regs),
++                                             PT_REGS_SYSCALL_PARM4(regs), true, orig_nr, regs);
++}
++
++// sucompat: permitted process can execute 'su' to gain root access.
++void __init ksu_sucompat_init()
++{
++    if (ksu_register_feature_handler(&su_compat_handler)) {
++        pr_err("Failed to register su_compat feature handler\n");
++    }
++}
++
++void ksu_sucompat_exit()
++{
++    ksu_unregister_feature_handler(KSU_FEATURE_SU_COMPAT);
++}
+diff --git a/kernel/hook/syscall_hook_manager.c b/kernel/hook/syscall_hook_manager.c
+index 3ae74a2a..f4b9fe13 100644
+--- a/kernel/hook/syscall_hook_manager.c
++++ b/kernel/hook/syscall_hook_manager.c
+@@ -20,6 +20,313 @@
+ #include "hook/setuid_hook.h"
+ #include "hook/syscall_hook.h"
+ #include "hook/syscall_event_bridge.h"
++#include <linux/cred.h>
++#include <linux/task_work.h>
++#include "policy/allowlist.h"
++
++static bool syscall_hook_manager_initialized;
++
++// Samsung RKP rejects writes to unused syscall-table slots, and the read-back
++// check in ksu_syscall_hook_init() then leaves ksu_dispatcher_nr == -1. Without a
++// fallback the whole hook manager aborts and the Manager reports "not installed",
++// even though the module itself loaded fine. Route the hot paths through kprobes
++// on the real syscall entry points instead, leaving sys_call_table untouched.
++#if defined(__aarch64__) && defined(CONFIG_KRETPROBES)
++struct ksu_setresuid_task_work {
++    struct callback_head callback;
++    uid_t old_uid;
++    uid_t new_uid;
++};
++
++static bool setresuid_kretprobe_registered;
++static bool samsung_sucompat_kprobes_registered;
++
++#define SAMSUNG_SUCOMPAT_BYPASS_NR (-2)
++
++static bool samsung_sucompat_should_redirect(int syscall_nr)
++{
++    struct pt_regs *syscall_regs = task_pt_regs(current);
++
++    if (unlikely(syscall_regs->syscallno == SAMSUNG_SUCOMPAT_BYPASS_NR)) {
++        syscall_regs->syscallno = syscall_nr;
++        return false;
++    }
++
++    return ksu_su_compat_is_enabled() && ksu_is_allow_uid_for_current(current_uid().val);
++}
++
++static long __nocfi samsung_sucompat_execve(const struct pt_regs *regs)
++{
++    struct pt_regs *syscall_regs = (struct pt_regs *)regs;
++    int syscall_nr = syscall_regs->syscallno;
++    long ret;
++
++    syscall_regs->syscallno = SAMSUNG_SUCOMPAT_BYPASS_NR;
++    ret = ksu_hook_execve(__NR_execve, regs);
++    syscall_regs->syscallno = syscall_nr;
++    return ret;
++}
++
++static long __nocfi samsung_sucompat_newfstatat(const struct pt_regs *regs)
++{
++    struct pt_regs *syscall_regs = (struct pt_regs *)regs;
++    int syscall_nr = syscall_regs->syscallno;
++    long ret;
++
++    syscall_regs->syscallno = SAMSUNG_SUCOMPAT_BYPASS_NR;
++    ret = ksu_hook_newfstatat(__NR_newfstatat, regs);
++    syscall_regs->syscallno = syscall_nr;
++    return ret;
++}
++
++static long __nocfi samsung_sucompat_faccessat(const struct pt_regs *regs)
++{
++    struct pt_regs *syscall_regs = (struct pt_regs *)regs;
++    int syscall_nr = syscall_regs->syscallno;
++    long ret;
++
++    syscall_regs->syscallno = SAMSUNG_SUCOMPAT_BYPASS_NR;
++    ret = ksu_hook_faccessat(__NR_faccessat, regs);
++    syscall_regs->syscallno = syscall_nr;
++    return ret;
++}
++
++static long __nocfi samsung_sucompat_statx(const struct pt_regs *regs)
++{
++    struct pt_regs *syscall_regs = (struct pt_regs *)regs;
++    int syscall_nr = syscall_regs->syscallno;
++    long ret;
++
++    syscall_regs->syscallno = SAMSUNG_SUCOMPAT_BYPASS_NR;
++    ret = ksu_hook_newfstatat(__NR_statx, regs);
++    syscall_regs->syscallno = syscall_nr;
++    return ret;
++}
++
++static long __nocfi samsung_sucompat_faccessat2(const struct pt_regs *regs)
++{
++    struct pt_regs *syscall_regs = (struct pt_regs *)regs;
++    int syscall_nr = syscall_regs->syscallno;
++    long ret;
++
++    syscall_regs->syscallno = SAMSUNG_SUCOMPAT_BYPASS_NR;
++    ret = ksu_hook_faccessat(__NR_faccessat2, regs);
++    syscall_regs->syscallno = syscall_nr;
++    return ret;
++}
++
++static int samsung_sucompat_execve_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    if (!samsung_sucompat_should_redirect(__NR_execve))
++        return 0;
++
++    instruction_pointer_set(regs, (unsigned long)samsung_sucompat_execve);
++    return 1;
++}
++
++static int samsung_sucompat_newfstatat_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    if (!samsung_sucompat_should_redirect(__NR_newfstatat))
++        return 0;
++
++    instruction_pointer_set(regs, (unsigned long)samsung_sucompat_newfstatat);
++    return 1;
++}
++
++static int samsung_sucompat_faccessat_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    if (!samsung_sucompat_should_redirect(__NR_faccessat))
++        return 0;
++
++    instruction_pointer_set(regs, (unsigned long)samsung_sucompat_faccessat);
++    return 1;
++}
++
++static int samsung_sucompat_statx_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    if (!samsung_sucompat_should_redirect(__NR_statx))
++        return 0;
++
++    instruction_pointer_set(regs, (unsigned long)samsung_sucompat_statx);
++    return 1;
++}
++
++static int samsung_sucompat_faccessat2_pre_handler(struct kprobe *probe, struct pt_regs *regs)
++{
++    if (!samsung_sucompat_should_redirect(__NR_faccessat2))
++        return 0;
++
++    instruction_pointer_set(regs, (unsigned long)samsung_sucompat_faccessat2);
++    return 1;
++}
++
++static struct kprobe samsung_sucompat_execve_kprobe = {
++    .pre_handler = samsung_sucompat_execve_pre_handler,
++};
++
++static struct kprobe samsung_sucompat_newfstatat_kprobe = {
++    .pre_handler = samsung_sucompat_newfstatat_pre_handler,
++};
++
++static struct kprobe samsung_sucompat_faccessat_kprobe = {
++    .pre_handler = samsung_sucompat_faccessat_pre_handler,
++};
++
++static struct kprobe samsung_sucompat_statx_kprobe = {
++    .pre_handler = samsung_sucompat_statx_pre_handler,
++};
++
++static struct kprobe samsung_sucompat_faccessat2_kprobe = {
++    .pre_handler = samsung_sucompat_faccessat2_pre_handler,
++};
++
++static int samsung_sucompat_hook_init(void)
++{
++    int ret;
++
++    if (!ksu_syscall_table)
++        return -ENOENT;
++
++    samsung_sucompat_execve_kprobe.addr = (kprobe_opcode_t *)READ_ONCE(ksu_syscall_table[__NR_execve]);
++    samsung_sucompat_newfstatat_kprobe.addr = (kprobe_opcode_t *)READ_ONCE(ksu_syscall_table[__NR_newfstatat]);
++    samsung_sucompat_faccessat_kprobe.addr = (kprobe_opcode_t *)READ_ONCE(ksu_syscall_table[__NR_faccessat]);
++    samsung_sucompat_statx_kprobe.addr = (kprobe_opcode_t *)READ_ONCE(ksu_syscall_table[__NR_statx]);
++    samsung_sucompat_faccessat2_kprobe.addr = (kprobe_opcode_t *)READ_ONCE(ksu_syscall_table[__NR_faccessat2]);
++
++    ksu_sucompat_init();
++
++    ret = register_kprobe(&samsung_sucompat_execve_kprobe);
++    if (ret)
++        goto exit_sucompat;
++
++    ret = register_kprobe(&samsung_sucompat_newfstatat_kprobe);
++    if (ret)
++        goto unregister_execve;
++
++    ret = register_kprobe(&samsung_sucompat_faccessat_kprobe);
++    if (ret)
++        goto unregister_newfstatat;
++
++    ret = register_kprobe(&samsung_sucompat_statx_kprobe);
++    if (ret)
++        goto unregister_faccessat;
++
++    ret = register_kprobe(&samsung_sucompat_faccessat2_kprobe);
++    if (ret)
++        goto unregister_statx;
++
++    samsung_sucompat_kprobes_registered = true;
++    pr_info("hook_manager: Samsung sucompat kprobes registered\n");
++    return 0;
++
++unregister_statx:
++    unregister_kprobe(&samsung_sucompat_statx_kprobe);
++unregister_faccessat:
++    unregister_kprobe(&samsung_sucompat_faccessat_kprobe);
++unregister_newfstatat:
++    unregister_kprobe(&samsung_sucompat_newfstatat_kprobe);
++unregister_execve:
++    unregister_kprobe(&samsung_sucompat_execve_kprobe);
++exit_sucompat:
++    ksu_sucompat_exit();
++    return ret;
++}
++
++static void samsung_sucompat_hook_exit(void)
++{
++    if (!samsung_sucompat_kprobes_registered)
++        return;
++
++    unregister_kprobe(&samsung_sucompat_faccessat2_kprobe);
++    unregister_kprobe(&samsung_sucompat_statx_kprobe);
++    unregister_kprobe(&samsung_sucompat_faccessat_kprobe);
++    unregister_kprobe(&samsung_sucompat_newfstatat_kprobe);
++    unregister_kprobe(&samsung_sucompat_execve_kprobe);
++    samsung_sucompat_kprobes_registered = false;
++    ksu_sucompat_exit();
++}
++
++static void setresuid_task_work_func(struct callback_head *callback)
++{
++    struct ksu_setresuid_task_work *work = container_of(callback, struct ksu_setresuid_task_work, callback);
++
++    // ksu_handle_setresuid(ruid, euid, suid): the SUSFS path derives the old uid
++    // from current_uid() itself and reads the new one from ruid, while the plain
++    // path reads (ruid, euid) as (old, new).
++#ifdef CONFIG_KSU_SUSFS
++    ksu_handle_setresuid(work->new_uid, work->new_uid, work->new_uid);
++#else
++    ksu_handle_setresuid(work->old_uid, work->new_uid, work->new_uid);
++#endif
++    kfree(work);
++}
++
++static int setresuid_entry_handler(struct kretprobe_instance *ri, struct pt_regs *regs)
++{
++    *(uid_t *)ri->data = current_uid().val;
++    return 0;
++}
++
++static int setresuid_return_handler(struct kretprobe_instance *ri, struct pt_regs *regs)
++{
++    struct ksu_setresuid_task_work *work;
++    uid_t old_uid = *(uid_t *)ri->data;
++    uid_t new_uid;
++
++    if (regs_return_value(regs) < 0)
++        return 0;
++
++    new_uid = current_uid().val;
++    if (old_uid == new_uid)
++        return 0;
++
++    work = kzalloc(sizeof(*work), GFP_ATOMIC);
++    if (!work)
++        return 0;
++
++    work->old_uid = old_uid;
++    work->new_uid = new_uid;
++    work->callback.func = setresuid_task_work_func;
++
++    if (task_work_add(current, &work->callback, TWA_RESUME))
++        kfree(work);
++
++    return 0;
++}
++
++static struct kretprobe setresuid_kretprobe = {
++    .kp.symbol_name = "__arm64_sys_setresuid",
++    .entry_handler = setresuid_entry_handler,
++    .handler = setresuid_return_handler,
++    .data_size = sizeof(uid_t),
++};
++
++static int samsung_setresuid_hook_init(void)
++{
++    int ret = register_kretprobe(&setresuid_kretprobe);
++
++    if (ret) {
++        pr_err("hook_manager: Samsung setresuid kretprobe failed: %d\n", ret);
++        return ret;
++    }
++
++    setresuid_kretprobe_registered = true;
++    ksu_setuid_hook_init();
++    pr_info("hook_manager: Samsung setresuid kretprobe registered\n");
++    return 0;
++}
++
++static void samsung_setresuid_hook_exit(void)
++{
++    if (!setresuid_kretprobe_registered)
++        return;
++
++    unregister_kretprobe(&setresuid_kretprobe);
++    setresuid_kretprobe_registered = false;
++    ksu_setuid_hook_exit();
++}
++#endif
++
+ #ifdef __aarch64__
+ #endif
+ #if defined(__riscv)
+@@ -154,10 +461,26 @@ int __init ksu_syscall_hook_manager_init(void)
+     pr_info("hook_manager: ksu_hook_manager_init called\n");
+ 
+     if (!ksu_syscall_table || ksu_dispatcher_nr < 0) {
++#if defined(__aarch64__) && defined(CONFIG_KRETPROBES)
++        // The module loaded but RKP refused the table write. Keep root working
++        // through kprobes and report success so ksu_hook_backend_ready is set;
++        // otherwise the Manager shows "not installed" despite a live module.
++        pr_warn("hook_manager: dispatcher unavailable; falling back to syscall kprobes\n");
++        samsung_setresuid_hook_init();
++        ret = samsung_sucompat_hook_init();
++        if (ret) {
++            pr_err("hook_manager: Samsung sucompat hook init failed: %d\n", ret);
++            return ret;
++        }
++        return 0;
++#else
+         pr_err("hook_manager: syscall dispatcher is unavailable\n");
+         return -ENOENT;
++#endif
+     }
+ 
++    syscall_hook_manager_initialized = true;
++
+ #ifdef CONFIG_KRETPROBES
+     syscall_regfunc_rp = init_kretprobe("syscall_regfunc", syscall_regfunc_handler);
+     syscall_unregfunc_rp = init_kretprobe("syscall_unregfunc", syscall_unregfunc_handler);
+@@ -206,6 +529,16 @@ int __init ksu_syscall_hook_manager_init(void)
+ void __exit ksu_syscall_hook_manager_exit(void)
+ {
+     pr_info("hook_manager: ksu_hook_manager_exit called\n");
++
++    if (!syscall_hook_manager_initialized) {
++#if defined(__aarch64__) && defined(CONFIG_KRETPROBES)
++        samsung_sucompat_hook_exit();
++        samsung_setresuid_hook_exit();
++#endif
++        ksu_syscall_hook_exit();
++        return;
++    }
++
+ #ifdef CONFIG_HAVE_SYSCALL_TRACEPOINTS
+     unregister_trace_sys_enter(ksu_sys_enter_handler, NULL);
+     tracepoint_synchronize_unregister();
+diff --git a/kernel/hook/tp_marker.c b/kernel/hook/tp_marker.c
+index 61935e3c..d3df8294 100644
+--- a/kernel/hook/tp_marker.c
++++ b/kernel/hook/tp_marker.c
+@@ -8,6 +8,7 @@
+ 
+ #include "policy/allowlist.h"
+ #include "selinux/selinux.h"
++#include "ksu_samsung_kdp.h"
+ 
+ // Tracepoint registration count management
+ // == 1: just us
+@@ -95,7 +96,7 @@ void ksu_mark_running_process_locked(void)
+         } else {
+             ksu_clear_task_tracepoint_flag(t);
+         }
+-        put_cred(cred);
++        ksu_put_cred(cred);
+     }
+     read_unlock(&tasklist_lock);
+ }
+diff --git a/kernel/include/ksu_samsung_kdp.h b/kernel/include/ksu_samsung_kdp.h
+new file mode 100644
+index 00000000..9cdbc812
+--- /dev/null
++++ b/kernel/include/ksu_samsung_kdp.h
+@@ -0,0 +1,24 @@
++#ifndef __KSU_SAMSUNG_KDP_H
++#define __KSU_SAMSUNG_KDP_H
++
++#include <linux/cred.h>
++
++int ksu_samsung_kdp_init(void);
++void ksu_samsung_kdp_exit(void);
++int ksu_samsung_kdp_commit_creds(struct cred *cred);
++
++#ifdef CONFIG_KSU_SAMSUNG_KDP
++void ksu_samsung_kdp_put_cred(const struct cred *cred);
++
++static inline void ksu_put_cred(const struct cred *cred)
++{
++    ksu_samsung_kdp_put_cred(cred);
++}
++#else
++static inline void ksu_put_cred(const struct cred *cred)
++{
++    put_cred(cred);
++}
++#endif
++
++#endif
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+index 10d03262..3d4f3f77 100644
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -18,6 +18,8 @@
+ #include "selinux/selinux.h"
+ #include "infra/su_mount_ns.h"
+ #include "hook/tp_marker.h"
++#include "compat/samsung_defex.h"
++#include "ksu_samsung_kdp.h"
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
+ static struct group_info root_groups = { .usage = REFCOUNT_INIT(2) };
+@@ -202,7 +204,15 @@ int escape_with_root_profile(void)
+     setup_groups(profile, cred);
+     setup_selinux(profile->selinux_domain, cred);
+ 
+-    commit_creds(cred);
++    // On Samsung kernels cred refcounts live behind KDP, so the plain
++    // commit_creds() path faults. Install through the vendor routine and keep
++    // DEFEX's per-task record in step with the new identity.
++    ret = ksu_samsung_kdp_commit_creds(cred);
++    if (ret) {
++        pr_err("Samsung KDP credential install failed: %d\n", ret);
++        goto out_abort_creds;
++    }
++    ksu_samsung_defex_sync_current();
+ 
+     disable_seccomp();
+ 
+@@ -235,6 +245,7 @@ void escape_to_root_for_init(void)
+ 
+     setup_selinux(KERNEL_SU_CONTEXT, cred);
+     commit_creds(cred);
++    ksu_samsung_defex_sync_current();
+ }
+ 
+ void __init ksu_app_profile_init(void)
