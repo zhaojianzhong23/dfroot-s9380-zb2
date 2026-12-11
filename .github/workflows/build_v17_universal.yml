@@ -463,13 +463,18 @@ jobs:
           grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
             || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
           echo "SELINUX_BROAD_ROOT_OK"
+          # Kbuild derives KSU_VERSION from the live main commit count and its
+          # own assignment swallows a command-line RELEASE_COMMITS, so patch the
+          # value itself: 35058 = 30000 + 996 + 4062 (the manager release).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35058|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35058" kernel/Kbuild \
+            || { echo "FATAL: Kbuild version pin failed"; exit 1; }
+          echo "VERSION_PINNED: 35058"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
           fi
           echo "clang: $(command -v clang || echo NOT_FOUND)"
-          # 35058 = 30000 + 996 + 4062. Pin the ko versionCode to the
-          # manager release so both report the same number.
           make -j"$(nproc)" \
             KDIR="$KDIR" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
@@ -478,8 +483,7 @@ jobs:
             CONFIG_KSU_SAMSUNG_RKP=y \
             CONFIG_KSU_SAMSUNG_DEFEX=y \
             CONFIG_KSU_TRACEPOINT_HOOK=y \
-            CONFIG_DEBUG_INFO_BTF_MODULES= \
-            RELEASE_COMMITS=4062
+            CONFIG_DEBUG_INFO_BTF_MODULES=
           ls -l kernelsu.ko
           echo "--- vermagic ---"
           strings kernelsu.ko | grep -m1 vermagic || true
@@ -546,13 +550,18 @@ jobs:
           else
             echo "SAMSUNG_PATCH_SKIPPED_ON_5.15"
           fi
+          # Kbuild derives KSU_VERSION from the live main commit count and its
+          # own assignment swallows a command-line RELEASE_COMMITS, so patch the
+          # value itself: 35058 = 30000 + 996 + 4062 (the manager release).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35058|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35058" kernel/Kbuild \
+            || { echo "FATAL: Kbuild version pin failed"; exit 1; }
+          echo "VERSION_PINNED: 35058"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
           fi
           echo "clang: $(command -v clang || echo NOT_FOUND)"
-          # 35058 = 30000 + 996 + 4062. Pin the ko versionCode to the
-          # manager release so both report the same number.
           make -j"$(nproc)" \
             KDIR="$KDIR" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
@@ -561,8 +570,7 @@ jobs:
             CONFIG_KSU_SAMSUNG_RKP=y \
             CONFIG_KSU_SAMSUNG_DEFEX=y \
             CONFIG_KSU_TRACEPOINT_HOOK=y \
-            CONFIG_DEBUG_INFO_BTF_MODULES= \
-            RELEASE_COMMITS=4062
+            CONFIG_DEBUG_INFO_BTF_MODULES=
           ls -l kernelsu.ko
           echo "--- vermagic ---"
           strings kernelsu.ko | grep -m1 vermagic || true
