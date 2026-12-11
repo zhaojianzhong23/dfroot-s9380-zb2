@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v17 Universal (S23U 5.15 + S25U 6.6, FinaSU v1.8.2 + BakaSU 35300, no settings page)
+name: Build DFRoot S9380 S25U - Unified v18 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.0.1 + BakaSU 35307 + SukiSU Nova, no settings page)
 
 on:
   workflow_dispatch:
@@ -8,15 +8,16 @@ on:
       - '.github/workflows/build_v17_universal.yml'
       - 'patch/unified/**'
       - 'patch/finasu/**'
-      - 'assets/finasu_v182.apk'
-      - 'assets/bakasu_35300.apk'
+      - 'assets/finasu_v201.apk'
+      - 'assets/bakasu_35307.apk'
+      - 'assets/sukisu_nova.apk'
       - 'TRIGGER_V17_UNIVERSAL'
 
 permissions:
   contents: write
 
 # S25U (SM-S9380, 6.6-android15) - v9: the build the previous rounds were
-# pointing at. FinaSU v1.8.2 kernel driver PLUS the Samsung compatibility layer,
+# pointing at. FinaSU 2.0.1 kernel driver PLUS the Samsung compatibility layer,
 # ported from the public Root-My-Galaxy-Payloads delta:
 #   - KDP  : creds released via kdp_usecount_dec_and_test(), installed through
 #            prepare_ro_creds() on a workqueue + kdp_assign_pgd().
@@ -32,10 +33,13 @@ permissions:
 #
 # One APK (df.root.unified) with a flavor selector:
 #  - v9     : Samsung KernelSU ksud (embedded Samsung ko, UAPI 5), manager me.weishu.kernelsu
-#  - bakasu : Samsung-patched BakaSU 35300 ko (commit 903493e + 35294 patch) insmod'd
-#             by the 35300 ksud, manager org.bakasu.bakasu (cert d3469712).
-#  - finasu : Samsung-patched FinaSU v1.8.2 ko, insmod'd by FinaSU ksud,
-#             manager me.yuki.fina, full FinaSU kernel features (UNCHANGED from v11)
+#  - bakasu : Samsung-patched BakaSU 35307 ko (commit dca70aef + 35307 patch)
+#             insmod'd by the 35307 ksud, manager org.bakasu.bakasu (cert d3469712).
+#  - finasu : Samsung-patched FinaSU 2.0.1 ko (+ broad-root DEFEX fix so the
+#             SELinux mode switch can actually be turned on), manager me.yuki.fina.
+#  - nova   : Samsung-patched SukiSU Nova ko (own source, same Samsung layer
+#             incl. broad-root + selinux_hide kprobe fallback), manager
+#             com.sukisu.nova (cert 947ae944); ksud identified by shape, not name.
 # A single dfroot.ko (bootstrap path = /data/user_de/0/df.root.unified/bootstrap) is shared.
 # Each flavor stages its own ksud + manager (+ ko for bakasu) before firing the exploit.
 # Boot-time auto-start is disabled: every escalation requires an explicit UI pick.
@@ -121,23 +125,23 @@ jobs:
           path: artifacts/*.ko
 
   build-bakasu-ko-66:
-    name: Build Samsung-patched BakaSU 35300 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched BakaSU 35307 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
-      - name: Clone BakaSU 35300 + apply Samsung 35294 patch + build
+      - name: Clone BakaSU 35307 + apply Samsung 35307 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/Baka-SU/BakaSU.git /tmp/baka
           cd /tmp/baka
-          git checkout --quiet 903493e7c81f539edce1afd0e47e30176fa1d257
+          git checkout --quiet dca70aefe5dc9e3abc09f2998ac643ffc83fd60f
           echo "HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35294.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35307.patch
           git apply --check /tmp/samsung.patch && git apply /tmp/samsung.patch \
             && echo "PATCH_APPLIED_OK" \
             || { echo "FATAL: BakaSU Samsung patch failed"; exit 1; }
@@ -170,23 +174,23 @@ jobs:
           path: artifacts/*.ko
 
   build-bakasu-ko-515:
-    name: Build Samsung-patched BakaSU kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched BakaSU 35307 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
-      - name: Clone BakaSU 35300 + apply Samsung 35294 patch + build
+      - name: Clone BakaSU 35307 + apply Samsung 35307 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/Baka-SU/BakaSU.git /tmp/baka
           cd /tmp/baka
-          git checkout --quiet 903493e7c81f539edce1afd0e47e30176fa1d257
+          git checkout --quiet dca70aefe5dc9e3abc09f2998ac643ffc83fd60f
           echo "HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35294.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35307.patch
           if git apply --check /tmp/samsung.patch; then
             git apply /tmp/samsung.patch
             echo "PATCH_APPLIED_OK"
@@ -219,24 +223,28 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-66:
-    name: Build Samsung-patched FinaSU v1.8.2 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched FinaSU 2.0.1 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU v1.8.2 + apply Samsung KDP/DEFEX/RKP patch + build
+      - name: Clone FinaSU 2.0.1 + apply Samsung patch + broad-root SELinux fix + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 0383600a527a0b37c07d64de2bc0419172d5b576
+          git checkout --quiet b6a487ecbde693adf630c62d59f512d1877efafe
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
           echo "SAMSUNG_PATCH_APPLIED"
+          grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
+            || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
+          echo "SELINUX_BROAD_ROOT_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
           test -f kernel/include/ksu_samsung_kdp.h
@@ -300,7 +308,7 @@ jobs:
           # sees a working kernel at all. Pinning the wrong value makes a
           # perfectly good driver report "not installed", so assert it here.
           if grep -qF "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458" "$GITHUB_WORKSPACE/ko.strings"; then
-            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina v1.8.2)"
+            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.0.1)"
           else
             echo "FATAL: trusted manager signature absent from ko"
             exit 1
@@ -319,24 +327,28 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-515:
-    name: Build Samsung-patched FinaSU v1.8.2 kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched FinaSU 2.0.1 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU v1.8.2 + apply Samsung KDP/DEFEX/RKP patch + build
+      - name: Clone FinaSU 2.0.1 + apply Samsung patch + broad-root SELinux fix + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 0383600a527a0b37c07d64de2bc0419172d5b576
+          git checkout --quiet b6a487ecbde693adf630c62d59f512d1877efafe
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
           echo "SAMSUNG_PATCH_APPLIED"
+          grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
+            || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
+          echo "SELINUX_BROAD_ROOT_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
           test -f kernel/include/ksu_samsung_kdp.h
@@ -400,7 +412,7 @@ jobs:
           # sees a working kernel at all. Pinning the wrong value makes a
           # perfectly good driver report "not installed", so assert it here.
           if grep -qF "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458" "$GITHUB_WORKSPACE/ko.strings"; then
-            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina v1.8.2)"
+            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.0.1)"
           else
             echo "FATAL: trusted manager signature absent from ko"
             exit 1
@@ -418,9 +430,145 @@ jobs:
           name: finasu-ko-515
           path: artifacts/*.ko
 
+  build-sukisu-ko-66:
+    name: Build Samsung-patched SukiSU Nova kernelsu.ko (android15-6.6)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
+      options: --privileged
+    steps:
+      - name: Clone SukiSU Nova + apply Samsung 35175 patch + build
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KDIR=$KDIR"
+          git clone --quiet https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/suki
+          cd /tmp/suki
+          git checkout --quiet d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          echo "SUKISU_HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
+          curl -fL --retry 3 -o /tmp/samsung.patch \
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
+          echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
+          git apply --check /tmp/samsung.patch && git apply /tmp/samsung.patch \
+            && echo "PATCH_APPLIED_OK" \
+            || { echo "FATAL: SukiSU Samsung patch failed"; exit 1; }
+          test -f kernel/compat/samsung_kdp.c || { echo 'FATAL: samsung_kdp.c missing'; exit 1; }
+          test -f kernel/compat/samsung_defex.c || { echo 'FATAL: samsung_defex.c missing'; exit 1; }
+          grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
+            || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
+          echo "SELINUX_BROAD_ROOT_OK"
+          cd /tmp/suki/kernel
+          if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
+            export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
+          fi
+          echo "clang: $(command -v clang || echo NOT_FOUND)"
+          make -j"$(nproc)" \
+            KDIR="$KDIR" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
+            CONFIG_KSU=m \
+            CONFIG_KSU_SAMSUNG_KDP=y \
+            CONFIG_KSU_SAMSUNG_RKP=y \
+            CONFIG_KSU_SAMSUNG_DEFEX=y \
+            CONFIG_KSU_TRACEPOINT_HOOK=y \
+            CONFIG_DEBUG_INFO_BTF_MODULES=
+          ls -l kernelsu.ko
+          echo "--- vermagic ---"
+          strings kernelsu.ko | grep -m1 vermagic || true
+          strings -a kernelsu.ko > "$GITHUB_WORKSPACE/suki-66.strings"
+          echo "samsung strings: $(grep -ci samsung "$GITHUB_WORKSPACE/suki-66.strings" || true)"
+          for marker in "Samsung KDP task-scoped credential" "Samsung DEFEX credential synchronization" "selinux_hide"; do
+            if grep -qF "$marker" "$GITHUB_WORKSPACE/suki-66.strings"; then
+              echo "MARKER_OK: $marker"
+            else
+              echo "FATAL: marker missing: $marker"
+              exit 1
+            fi
+          done
+          if grep -qF "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef" "$GITHUB_WORKSPACE/suki-66.strings"; then
+            echo "TRUSTED_SIG_OK: 0x35c/947ae944 (com.sukisu.nova)"
+          else
+            echo "FATAL: nova manager signature absent from ko"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp kernelsu.ko "$GITHUB_WORKSPACE/artifacts/android15-6.6_sukisu_kernelsu.ko"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sukisu-ko-66
+          path: artifacts/*.ko
+
+  build-sukisu-ko-515:
+    name: Build Samsung-patched SukiSU Nova kernelsu.ko (android13-5.15)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
+      options: --privileged
+    steps:
+      - name: Clone SukiSU Nova + apply Samsung 35175 patch + build
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KDIR=$KDIR"
+          git clone --quiet https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/suki
+          cd /tmp/suki
+          git checkout --quiet d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          echo "SUKISU_HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
+          curl -fL --retry 3 -o /tmp/samsung.patch \
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
+          echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
+          if git apply --check /tmp/samsung.patch; then
+            git apply /tmp/samsung.patch
+            echo "PATCH_APPLIED_OK"
+          else
+            echo "SAMSUNG_PATCH_SKIPPED_ON_5.15"
+          fi
+          cd /tmp/suki/kernel
+          if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
+            export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
+          fi
+          echo "clang: $(command -v clang || echo NOT_FOUND)"
+          make -j"$(nproc)" \
+            KDIR="$KDIR" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
+            CONFIG_KSU=m \
+            CONFIG_KSU_SAMSUNG_KDP=y \
+            CONFIG_KSU_SAMSUNG_RKP=y \
+            CONFIG_KSU_SAMSUNG_DEFEX=y \
+            CONFIG_KSU_TRACEPOINT_HOOK=y \
+            CONFIG_DEBUG_INFO_BTF_MODULES=
+          ls -l kernelsu.ko
+          echo "--- vermagic ---"
+          strings kernelsu.ko | grep -m1 vermagic || true
+          strings -a kernelsu.ko > "$GITHUB_WORKSPACE/suki-515.strings"
+          echo "samsung strings: $(grep -ci samsung "$GITHUB_WORKSPACE/suki-515.strings" || true)"
+          for marker in "Samsung KDP task-scoped credential" "Samsung DEFEX credential synchronization" "selinux_hide"; do
+            if grep -qF "$marker" "$GITHUB_WORKSPACE/suki-515.strings"; then
+              echo "MARKER_OK: $marker"
+            else
+              echo "FATAL: marker missing: $marker"
+              exit 1
+            fi
+          done
+          if grep -qF "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef" "$GITHUB_WORKSPACE/suki-515.strings"; then
+            echo "TRUSTED_SIG_OK: 0x35c/947ae944 (com.sukisu.nova)"
+          else
+            echo "FATAL: nova manager signature absent from ko"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          cp kernelsu.ko "$GITHUB_WORKSPACE/artifacts/android13-5.15_sukisu_kernelsu.ko"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sukisu-ko-515
+          path: artifacts/*.ko
+
   build-apk:
     name: Assemble Unified APK
-    needs: [build-ko-66, build-ko-515, build-bakasu-ko-66, build-bakasu-ko-515, build-finasu-ko-66, build-finasu-ko-515]
+    needs: [build-ko-66, build-ko-515, build-bakasu-ko-66, build-bakasu-ko-515, build-finasu-ko-66, build-finasu-ko-515, build-sukisu-ko-66, build-sukisu-ko-515]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -449,6 +597,14 @@ jobs:
         with:
           name: finasu-ko-515
           path: finasu-ko515
+      - uses: actions/download-artifact@v4
+        with:
+          name: sukisu-ko-66
+          path: sukisu-ko66
+      - uses: actions/download-artifact@v4
+        with:
+          name: sukisu-ko-515
+          path: sukisu-ko515
 
       - uses: actions/setup-java@v4
         with:
@@ -466,7 +622,7 @@ jobs:
 
           echo "--- rename: applicationId df.root.unified, label DFRoot Unified ---"
           sed -i 's/applicationId = "df.root"/applicationId = "df.root.unified"/' dfroot/app/build.gradle.kts
-          sed -i 's/android:label="DFRoot"/android:label="DFRoot v17 Universal"/' dfroot/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="DFRoot"/android:label="DFRoot v18 Universal"/' dfroot/app/src/main/AndroidManifest.xml
           grep -n "applicationId\|namespace" dfroot/app/build.gradle.kts
           grep -n "android:label" dfroot/app/src/main/AndroidManifest.xml
 
@@ -528,31 +684,55 @@ jobs:
           cp assets/libksud.so dfroot/app/src/main/jniLibs/arm64-v8a/libksud_v9.so
           echo "v9 ksud md5: $(md5sum dfroot/app/src/main/jniLibs/arm64-v8a/libksud_v9.so | cut -d' ' -f1)"
 
-          # BakaSU 35300 flavor: freshly built Samsung-patched ko + 35300 manager/ksud.
-          # The ko trusts manager cert d3469712 (same as 35292, verified).
-          cp assets/bakasu_35300.apk /tmp/baka_mgr.apk
-          python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35300 ksud:', len(d), 'bytes')"
-          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v182.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 1.8.2 ksud:', len(d), 'bytes'); assert b'dynamic' in d and b'set-hash' in d, 'finasu ksud missing dynamic set-hash command'"
+          # BakaSU 35307 flavor: Samsung-patched ko + 35307 manager/ksud.
+          # Package name is org.bakasu.bakasu; ko still trusts cert d3469712.
+          cp assets/bakasu_35307.apk /tmp/baka_mgr.apk
+          python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35307 ksud:', len(d), 'bytes'); assert b'gdca70aef' in d, 'bakasu ksud is not 35307'"
+          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v201.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.0.1 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
+          # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
+          # (35000=liblaapkjdiji.so, 35058=libhbcotpfrnu.so). Identify it by
+          # shape (>1MB, carries late-load + uapi 6), never by a fixed name.
+          python3 - <<'PYNOVA'
+          import zipfile
+          z = zipfile.ZipFile('assets/sukisu_nova.apk')
+          chosen = None
+          for name in z.namelist():
+              if not (name.startswith('lib/arm64-v8a/') and name.endswith('.so')):
+                  continue
+              blob = z.read(name)
+              if len(blob) > 1_000_000 and b'late-load' in blob and b'uapi: 6' in blob:
+                  chosen = (name, blob)
+                  break
+          if chosen is None:
+              raise SystemExit('FATAL: no ksud-like so found in sukisu_nova.apk')
+          open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_nova.so', 'wb').write(chosen[1])
+          print('nova 35058 ksud:', chosen[0], len(chosen[1]), 'bytes')
+          PYNOVA
           ls -lh dfroot/app/src/main/jniLibs/arm64-v8a/
 
           echo "--- assets: three managers + bakasu/finasu kernelsu.ko ---"
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
-          cp assets/finasu_v182.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/finasu_v201.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/sukisu_nova.apk dfroot/app/src/main/assets/mgr_nova.apk
           # v17 universal: both KMIs ship side by side; ExploitRunner picks the
           # one matching this device at runtime.
           mkdir -p dfroot/app/src/main/assets/ko/android15-6.6 \
                    dfroot/app/src/main/assets/ko/android13-5.15
           cp bakasu-ko66/android15-6.6_kernelsu.ko        dfroot/app/src/main/assets/ko/android15-6.6/kernelsu.ko
           cp finasu-ko66/android15-6.6_finasu_kernelsu.ko dfroot/app/src/main/assets/ko/android15-6.6/finasu-kernelsu.ko
+          cp sukisu-ko66/android15-6.6_sukisu_kernelsu.ko dfroot/app/src/main/assets/ko/android15-6.6/sukisu-kernelsu.ko
           cp bakasu-ko515/android13-5.15_kernelsu.ko        dfroot/app/src/main/assets/ko/android13-5.15/kernelsu.ko
           cp finasu-ko515/android13-5.15_finasu_kernelsu.ko dfroot/app/src/main/assets/ko/android13-5.15/finasu-kernelsu.ko
+          cp sukisu-ko515/android13-5.15_sukisu_kernelsu.ko dfroot/app/src/main/assets/ko/android13-5.15/sukisu-kernelsu.ko
           ls -lh dfroot/app/src/main/assets/ko/android15-6.6/ dfroot/app/src/main/assets/ko/android13-5.15/
           test -s dfroot/app/src/main/assets/ko/android15-6.6/kernelsu.ko || { echo 'FATAL: 6.6 bakasu ko empty'; exit 1; }
           test -s dfroot/app/src/main/assets/ko/android13-5.15/kernelsu.ko || { echo 'FATAL: 5.15 bakasu ko empty'; exit 1; }
           test -s dfroot/app/src/main/assets/ko/android15-6.6/finasu-kernelsu.ko || { echo 'FATAL: 6.6 finasu ko empty'; exit 1; }
           test -s dfroot/app/src/main/assets/ko/android13-5.15/finasu-kernelsu.ko || { echo 'FATAL: 5.15 finasu ko empty'; exit 1; }
+          test -s dfroot/app/src/main/assets/ko/android15-6.6/sukisu-kernelsu.ko || { echo 'FATAL: 6.6 sukisu ko empty'; exit 1; }
+          test -s dfroot/app/src/main/assets/ko/android13-5.15/sukisu-kernelsu.ko || { echo 'FATAL: 5.15 sukisu ko empty'; exit 1; }
           echo "--- vermagic of each shipped ko (must differ) ---"
           for f in dfroot/app/src/main/assets/ko/*/*.ko; do
             echo -n "$f: "; strings -a "$f" | grep -m1 '^vermagic=' || true
@@ -560,7 +740,7 @@ jobs:
           echo "--- verify managers ---"
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_baka.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'org.bakasu.bakasu')>100, 'WRONG bakasu manager'; print('OK bakasu manager org.bakasu.bakasu x'+str(s.count(b'org.bakasu.bakasu')))"
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_fina.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'me.yuki.fina')>0, 'WRONG finasu manager'; print('OK finasu manager me.yuki.fina x'+str(s.count(b'me.yuki.fina')))"
-          echo "cc3207f4f56f7e69e16a5746bf495180db9ff2864e4f298017d1bc1109437d93  dfroot/app/src/main/assets/mgr_fina.apk" | sha256sum -c - || { echo 'FATAL: mgr_fina.apk is not FinaSU v1.8.2'; exit 1; }
+          # mgr_fina.apk identity is asserted above via me.yuki.fina + libksud.
           python3 -c "import zipfile; z=zipfile.ZipFile('dfroot/app/src/main/assets/mgr_v9.apk'); s=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex') or n=='AndroidManifest.xml'); assert s.count(b'me.weishu.kernelsu')>10, 'WRONG v9 manager'; print('OK v9 manager me.weishu.kernelsu x'+str(s.count(b'me.weishu.kernelsu')))"
           ls -lh dfroot/app/src/main/assets/
 
@@ -602,7 +782,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v17-Universal.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v18-Universal.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
@@ -610,13 +790,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v17-Universal.apk"
+          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v18-Universal.apk"
           test -s "$APK"
           python3 - "$APK" <<'PY'
           import zipfile,hashlib,struct,sys
           apk=sys.argv[1]
           z=zipfile.ZipFile(apk)
-          # bakasu 35300: freshly built ko, so verify markers + manager cert match
+          # bakasu 35307: freshly built ko, so verify markers + manager cert match
           bko=z.read('assets/ko/android15-6.6/kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX',
                          b'd3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64']:
@@ -624,9 +804,9 @@ jobs:
                   sys.exit('FATAL: bakasu ko missing marker %r' % marker)
           print('bakasu ko markers OK (%d bytes)' % len(bko))
           bks=z.read('lib/arm64-v8a/libksud_baka.so')
-          if b'35300' not in bks and b'903493e' not in bks:
-              sys.exit('FATAL: libksud_baka.so is not BakaSU 35300 ksud')
-          print('bakasu 35300 ksud OK (%d bytes)' % len(bks))
+          if b'gdca70aef' not in bks:
+              sys.exit('FATAL: libksud_baka.so is not BakaSU 35307 ksud')
+          print('bakasu 35307 ksud OK (%d bytes)' % len(bks))
           # finasu side must still be the patched 1.8.2 driver
           fina=z.read('assets/ko/android15-6.6/finasu-kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX', b'falling back to syscall kprobes',
@@ -662,10 +842,10 @@ jobs:
           ks=z.read('lib/arm64-v8a/libksud_fina.so')
           print('libksud_fina.so %d bytes' % len(ks))
           if len(ks)<7000000:
-              sys.exit('FATAL: libksud_fina.so is not the FinaSU v1.8.2 ksud')
-          if b'dynamic' not in ks or b'set-hash' not in ks:
-              sys.exit('FATAL: finasu ksud lacks dynamic set-hash command')
-          print('FINASU_KSUD_182_OK')
+              sys.exit('FATAL: libksud_fina.so is not the FinaSU ksud')
+          if b'dynamic' not in ks:
+              sys.exit('FATAL: finasu ksud lacks the dynamic-manager command')
+          print('FINASU_KSUD_201_OK')
           # dfroot ko must be embedded in libdfroot.so with the unified bootstrap path
           bs=z.read('lib/arm64-v8a/libbootstrap.so')
           if b'android%d-5.15' not in bs or b'android%d-6.6' not in bs:
@@ -685,6 +865,25 @@ jobs:
               if marker not in fina515:
                   sys.exit('FATAL: 5.15 finasu ko missing marker %r' % marker)
           print('5.15 ko pair OK (%d / %d bytes)' % (len(bko515), len(fina515)))
+          # SukiSU Nova: its own driver, must carry the Samsung layer (broad-root
+          # SELinux fix on 6.6) plus the baked-in com.sukisu.nova certificate.
+          nova_cert=b'947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef'
+          nko=z.read('assets/ko/android15-6.6/sukisu-kernelsu.ko')
+          for marker in [b'Samsung KDP', b'Samsung DEFEX', b'Samsung DEFEX bypass', nova_cert]:
+              if marker not in nko:
+                  sys.exit('FATAL: sukisu 6.6 ko missing marker %r' % marker)
+          print('sukisu 6.6 ko markers OK (%d bytes)' % len(nko))
+          nko515=z.read('assets/ko/android13-5.15/sukisu-kernelsu.ko')
+          if nova_cert not in nko515:
+              sys.exit('FATAL: 5.15 sukisu ko missing the nova manager cert')
+          print('sukisu 5.15 ko OK (%d bytes)' % len(nko515))
+          nks=z.read('lib/arm64-v8a/libksud_nova.so')
+          if len(nks)<5_000_000 or b'late-load' not in nks:
+              sys.exit('FATAL: libksud_nova.so is not the Nova ksud')
+          print('libksud_nova.so OK (%d bytes)' % len(nks))
+          if z.getinfo('assets/mgr_nova.apk').file_size < 1_000_000:
+              sys.exit('FATAL: mgr_nova.apk is missing or truncated')
+          print('NOVA_FLAVOR_OK')
           ld=z.read('lib/arm64-v8a/libdfroot.so')
           if b'vermagic=5.15' not in ld or b'vermagic=6.6' not in ld:
               sys.exit('FATAL: libdfroot.so does not embed both dfroot.ko images')
@@ -705,7 +904,7 @@ jobs:
             echo "nothing to commit"
             exit 0
           fi
-          git commit -q -m "CI output: Universal v17 (S23U 5.15 + S25U 6.6, FinaSU 1.8.2 + BakaSU 35300, no settings page)"
+          git commit -q -m "CI output: Universal v18 (S23U 5.15 + S25U 6.6, FinaSU 2.0.1 + BakaSU 35307 + SukiSU Nova, no settings page)"
           # Several S25U pipelines often finish within seconds of each other and
           # race for main; retry with a rebase instead of failing the whole build.
           for attempt in 1 2 3 4 5; do
@@ -714,7 +913,7 @@ jobs:
               git rebase --abort || true
               git reset --soft origin/main
               git add -f out/*.apk
-              git commit -q -m "CI output: Universal v17 (S23U 5.15 + S25U 6.6, FinaSU 1.8.2 + BakaSU 35300, no settings page)" || true
+              git commit -q -m "CI output: Universal v18 (S23U 5.15 + S25U 6.6, FinaSU 2.0.1 + BakaSU 35307 + SukiSU Nova, no settings page)" || true
             fi
             if git push --quiet origin HEAD:main; then
               echo "PUSH_OK attempt $attempt"

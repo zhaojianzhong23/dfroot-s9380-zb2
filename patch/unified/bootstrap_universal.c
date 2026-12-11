@@ -80,6 +80,8 @@ static char *detect_kmi(void)
  *             late-load pinned to com.resukisu.resukisu (UAPI 6).
  *  - finasu : FinaSU ko rebuilt with Samsung KDP/DEFEX compat and the FinaSU
  *             manager certificate compiled in; FinaSU ksud, late-load without --kmi.
+ *  - nova   : SukiSU Nova ko (same Samsung compat layer, manager cert baked in
+ *             for com.sukisu.nova); Nova ksud, late-load with --kmi like BakaSU.
  *  - v9     : no standalone ko (Samsung ko is embedded in the v9 ksud),
  *             late-load pinned to me.weishu.kernelsu (UAPI 5).
  * Everything else (partition RO, zygote env, optional module-disable, soft reboot)
@@ -333,11 +335,12 @@ int main(void)
     touch("/dev/dfm5");
     int is_bakasu  = (strcmp(flavor, "bakasu") == 0);
     int is_finasu  = (strcmp(flavor, "finasu") == 0);
+    int is_nova    = (strcmp(flavor, "nova") == 0);
     /* finasu: by default use the FinaSU ksud's OWN embedded ko (the path that
      * works on S23U). A build can override DFROOT_FINASU_SELF_KO=1 to instead
      * insmod an externally built FinaSU ko - that is what the v8 experiment
      * does to A/B test a stock FinaSU v1.7.1 driver. */
-    int use_samsung_ko = is_bakasu || (is_finasu && DFROOT_FINASU_SELF_KO);
+    int use_samsung_ko = is_bakasu || is_nova || (is_finasu && DFROOT_FINASU_SELF_KO);
 
     /* auto-reinstall the selected manager APK if the user uninstalled it.
      * ExploitRunner stages the correct flavor's manager to MGR_APK. */
@@ -368,7 +371,7 @@ int main(void)
 
         /* FinaSU ko has the FinaSU manager certificate compiled in statically,
          * so no dynamic-manager registration is needed. */
-        if (is_bakasu) {
+        if (is_bakasu || is_nova) {
             late_rc = run_ctx(NULL, (char *[]){ KSUD_STAGE, "late-load", "--kmi",
                 detect_kmi(), "--package-name", su_manager, NULL });
             /* Fallback: some BakaSU ksud builds reject an explicit --kmi even
@@ -397,7 +400,7 @@ int main(void)
         /* finasu: register the bundled manager's signature with the kernel so a
          * manager newer than the one the ko was built against is still trusted.
          * Best effort - older ksud builds reject the subcommand. */
-        if (is_finasu && access(MGR_APK, F_OK) == 0) {
+        if ((is_finasu || is_nova) && access(MGR_APK, F_OK) == 0) {
             run_ctx(NULL, (char *[]){ KSUD_STAGE, "kernel", "dynamic-manager",
                 "set-apk", MGR_APK, NULL });
         }

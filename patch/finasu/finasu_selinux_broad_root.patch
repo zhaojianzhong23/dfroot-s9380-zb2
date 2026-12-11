@@ -1,0 +1,44 @@
+--- a/kernel/compat/samsung_defex.c
++++ b/kernel/compat/samsung_defex.c
+@@ -1,6 +1,7 @@
+ #include <linux/cred.h>
+ #include <linux/errno.h>
+ #include <linux/kprobes.h>
++#include <linux/module.h>
+ #include <linux/sched.h>
+ 
+ #include "compat/samsung_defex.h"
+@@ -18,13 +19,32 @@
+ static defex_set_task_creds_t defex_set_task_creds;
+ static bool defex_enforce_hooked;
+ 
++/* A root task that never entered the KSU domain still reaches DEFEX. The
++ * manager's `setenforce` shell is exactly that case: uid 0, domain untouched,
++ * so the old hook let DEFEX keep enforcing against it and the SELinux mode
++ * switch could never be turned on. This switch widens the bypass to any uid-0
++ * task; set samsung_defex_broad_root=0 to restore the narrow behaviour.
++ *   echo 0 > /sys/module/kernelsu/parameters/samsung_defex_broad_root */
++static bool samsung_defex_broad_root = true;
++module_param(samsung_defex_broad_root, bool, 0644);
++MODULE_PARM_DESC(samsung_defex_broad_root,
++                 "Bypass Samsung DEFEX for uid-0 tasks outside the KernelSU domain");
++
+ static int ksu_samsung_defex_pre_handler(struct kprobe *probe, struct pt_regs *regs)
+ {
+     struct task_struct *task = (struct task_struct *)regs->regs[0];
+ 
+     (void)probe;
+-    if (task == current && current_uid().val == 0 && is_ksu_domain())
++    if (task != current || current_uid().val != 0)
++        return 0;
++
++    if (is_ksu_domain()) {
++        regs->regs[0] = 0;
++    } else if (samsung_defex_broad_root) {
+         regs->regs[0] = 0;
++        pr_info_ratelimited("Samsung DEFEX bypass: uid-0 task outside the KSU domain (pid %d, %s)\n",
++                            task_pid_nr(current), current->comm);
++    }
+ 
+     return 0;
+ }
