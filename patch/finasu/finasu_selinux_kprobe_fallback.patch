@@ -9,19 +9,19 @@
  
  #if !defined(CONFIG_KSU_SUSFS) || defined(KSU_SUSFS_HAS_NATIVE_SELINUX_HOOKS)
  #define KSU_SELINUX_HIDE_RUNTIME 1
-@@ -521,6 +523,152 @@
+@@ -521,6 +523,253 @@
      return ret;
  }
  
 +#ifdef KSU_SELINUX_HIDE_RUNTIME
 +/*
-+ * Samsung RKP: the slots this feature patches (write_op and
-+ * sel_handle_status_ops.open) live in the rodata range handed to the
-+ * hypervisor at init, so ksu_patch_text() comes back with -EFAULT (-14). A
-+ * kprobe reaches the same call site from the other side: kprobe instruction
-+ * pages are whitelisted with the hypervisor, so a breakpoint is accepted where
-+ * a plain write is not. Every slot therefore tries the write first and diverts
-+ * the handler it points at when the write is refused.
++ * Samsung RKP: the slots this feature patches (write_op, sel_handle_status_ops
++ * and the LSM table) live in rodata handed to the hypervisor at init, so
++ * ksu_patch_text()/ksu_lsm_hook() come back with -EFAULT (-14). A kprobe
++ * reaches the same call site from the other side: kprobe instruction pages are
++ * whitelisted with the hypervisor, so a breakpoint is accepted where a plain
++ * write is not. Every route tries the write first and diverts the handler it
++ * points at when the write is refused.
 + *
 + * Recursion guard: a replacement calls the original through the captured
 + * pointer, which is the probed address, so that nested call hits the same
@@ -66,6 +66,39 @@
 +    return ret;
 +}
 +
++static int __nocfi sel_hide_setprocattr_tramp(const char *name, void *value, size_t size)
++{
++    int ret = my_setprocattr(name, value, size);
++    sel_hide_guard_exit();
++    return ret;
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
++static int __nocfi sel_hide_setxattr_tramp(struct mnt_idmap *idmap, struct dentry *dentry, const char *name,
++                                           const void *value, size_t size, int flags)
++{
++    int ret = my_inode_setxattr(idmap, dentry, name, value, size, flags);
++    sel_hide_guard_exit();
++    return ret;
++}
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
++static int __nocfi sel_hide_setxattr_tramp(struct user_namespace *mnt_userns, struct dentry *dentry, const char *name,
++                                           const void *value, size_t size, int flags)
++{
++    int ret = my_inode_setxattr(mnt_userns, dentry, name, value, size, flags);
++    sel_hide_guard_exit();
++    return ret;
++}
++#else
++static int __nocfi sel_hide_setxattr_tramp(struct dentry *dentry, const char *name, const void *value, size_t size,
++                                           int flags)
++{
++    int ret = my_inode_setxattr(dentry, name, value, size, flags);
++    sel_hide_guard_exit();
++    return ret;
++}
++#endif
++
 +/* Always divert: the fake status page has to be served to hidden apps and
 + * lazily initialized even while the rest of the feature is disabled. */
 +static int sel_hide_status_open_pre(struct kprobe *p, struct pt_regs *regs)
@@ -94,6 +127,22 @@
 +    return 1;
 +}
 +
++static int sel_hide_setprocattr_pre(struct kprobe *p, struct pt_regs *regs)
++{
++    if (!ksu_selinux_hide_enabled || !sel_hide_guard_enter())
++        return 0;
++    instruction_pointer_set(regs, (unsigned long)sel_hide_setprocattr_tramp);
++    return 1;
++}
++
++static int sel_hide_setxattr_pre(struct kprobe *p, struct pt_regs *regs)
++{
++    if (!ksu_selinux_hide_enabled || !sel_hide_guard_enter())
++        return 0;
++    instruction_pointer_set(regs, (unsigned long)sel_hide_setxattr_tramp);
++    return 1;
++}
++
 +static struct kprobe sel_hide_status_open_kprobe = {
 +    .pre_handler = sel_hide_status_open_pre,
 +};
@@ -104,6 +153,14 @@
 +
 +static struct kprobe sel_hide_access_write_kprobe = {
 +    .pre_handler = sel_hide_access_write_pre,
++};
++
++static struct kprobe sel_hide_setprocattr_kprobe = {
++    .pre_handler = sel_hide_setprocattr_pre,
++};
++
++static struct kprobe sel_hide_setxattr_kprobe = {
++    .pre_handler = sel_hide_setxattr_pre,
 +};
 +
 +/* Register @kp on the function @target. The raw address is tried first; a
@@ -157,12 +214,56 @@
 +    }
 +    return ret;
 +}
++
++static int sel_hide_route_setprocattr(void)
++{
++    int ret = ksu_lsm_hook(&selinux_setprocattr_hook);
++
++    if (!ret) {
++        pr_info("selinux_hide: setprocattr: slot patched\n");
++        return 0;
++    }
++
++    pr_warn("selinux_hide: setprocattr: ksu_lsm_hook refused (%d), diverting with a kprobe\n", ret);
++
++    if (!selinux_setprocattr_hook.original)
++        selinux_setprocattr_hook.original = ksu_resolve_symbol_for_functable_hook("selinux_setprocattr");
++    if (!selinux_setprocattr_hook.original) {
++        pr_err("selinux_hide: selinux_setprocattr not found!\n");
++        return -ENOENT;
++    }
++    ret = sel_hide_register_probe(&sel_hide_setprocattr_kprobe, selinux_setprocattr_hook.original);
++    if (!ret) {
++        pr_info("selinux_hide: setprocattr: kprobe route active\n");
++    } else {
++        pr_err("selinux_hide: setprocattr: kprobe err: %d\n", ret);
++    }
++    return ret;
++}
++
++static int sel_hide_route_setxattr(void)
++{
++    int ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
++
++    if (!ret)
++        return 0;
++    /* init_setxattr publishes the resolved original before either route. */
++    if (!selinux_inode_setxattr_hook.original)
++        return -ENOENT;
++    pr_warn("selinux_hide: setxattr: ksu_lsm_hook refused (%d), diverting with a kprobe\n", ret);
++    ret = sel_hide_register_probe(&sel_hide_setxattr_kprobe, selinux_inode_setxattr_hook.original);
++    if (!ret)
++        pr_info("selinux_hide: setxattr: kprobe route active\n");
++    else
++        pr_err("selinux_hide: setxattr: kprobe err: %d\n", ret);
++    return ret;
++}
 +#endif /* KSU_SELINUX_HIDE_RUNTIME */
 +
  static int __maybe_unused hook_selinux_status_open();
  static void ksu_selinux_hide_unhook();
  #ifdef KSU_SELINUX_HIDE_RUNTIME
-@@ -596,22 +744,20 @@
+@@ -596,31 +845,29 @@
      orig_context_write = *context_write;
      // Keep backup once hooks may run, including failed enable attempts
      ksu_selinux_hide_keep_backup = true;
@@ -190,12 +291,30 @@
 -    }
      access_hook_installed = true;
  
-     ret = ksu_lsm_hook(&selinux_setprocattr_hook);
-@@ -639,7 +785,11 @@
+-    ret = ksu_lsm_hook(&selinux_setprocattr_hook);
++    ret = sel_hide_route_setprocattr();
+     if (ret) {
+         pr_err("selinux_hide: init: selinux_setprocattr_hook err: %d\n", ret);
+         goto unhook;
+     }
+ 
+-    ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
++    ret = sel_hide_route_setxattr();
+     if (ret) {
+         pr_err("selinux_hide: init: selinux_inode_setxattr_hook err: %d\n", ret);
+         goto unhook;
+@@ -638,8 +885,17 @@
+ {
      int ret;
  #ifdef KSU_SELINUX_HIDE_RUNTIME
-     ksu_lsm_unhook(&selinux_inode_setxattr_hook);
+-    ksu_lsm_unhook(&selinux_inode_setxattr_hook);
 -    if (context_hook_installed) {
++    if (sel_hide_setxattr_kprobe.addr) {
++        unregister_kprobe(&sel_hide_setxattr_kprobe);
++        sel_hide_setxattr_kprobe.addr = NULL;
++    } else {
++        ksu_lsm_unhook(&selinux_inode_setxattr_hook);
++    }
 +    if (sel_hide_context_write_kprobe.addr) {
 +        unregister_kprobe(&sel_hide_context_write_kprobe);
 +        sel_hide_context_write_kprobe.addr = NULL;
@@ -204,7 +323,7 @@
          ret =
              ksu_patch_text(context_write, &orig_context_write, sizeof(orig_context_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
          if (ret) {
-@@ -648,7 +798,11 @@
+@@ -648,7 +904,11 @@
              context_hook_installed = false;
          }
      }
@@ -217,7 +336,7 @@
          ret = ksu_patch_text(access_write, &orig_access_write, sizeof(orig_access_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
          if (ret) {
              pr_err("selinux_hide: exit: patch_text access_write err: %d\n", ret);
-@@ -658,12 +812,21 @@
+@@ -658,16 +918,30 @@
      }
  #endif
      if (status_hook_installed) {
@@ -244,7 +363,17 @@
          }
      }
  #ifdef KSU_SELINUX_HIDE_RUNTIME
-@@ -747,9 +910,19 @@
+-    ksu_lsm_unhook(&selinux_setprocattr_hook);
++    if (sel_hide_setprocattr_kprobe.addr) {
++        unregister_kprobe(&sel_hide_setprocattr_kprobe);
++        sel_hide_setprocattr_kprobe.addr = NULL;
++    } else {
++        ksu_lsm_unhook(&selinux_setprocattr_hook);
++    }
+ #endif
+ }
+ 
+@@ -747,9 +1021,19 @@
      }
      sel_open_handle_status_fn new_fn = my_sel_open_handle_status;
      orig_sel_open_handle_status = *sel_open_handle_status_slot;
