@@ -442,10 +442,16 @@ jobs:
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          git clone --quiet https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/suki
+          # d481f4d0 is not a head of any live branch, so a plain clone has no
+          # tree object for it ("unable to read tree"). Fetch that exact object.
+          git init --quiet /tmp/suki
           cd /tmp/suki
-          git checkout --quiet d481f4d0965a418fbe5bb7d9986306d6f5d3735a
-          echo "SUKISU_HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
+          git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
+          git fetch --quiet --depth 1 origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a \
+            || git fetch --quiet origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          git checkout --quiet FETCH_HEAD
+          test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
+          echo "SUKISU_HEAD=$(git rev-parse HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
             https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
           echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
@@ -511,10 +517,16 @@ jobs:
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          git clone --quiet https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/suki
+          # d481f4d0 is not a head of any live branch, so a plain clone has no
+          # tree object for it ("unable to read tree"). Fetch that exact object.
+          git init --quiet /tmp/suki
           cd /tmp/suki
-          git checkout --quiet d481f4d0965a418fbe5bb7d9986306d6f5d3735a
-          echo "SUKISU_HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
+          git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
+          git fetch --quiet --depth 1 origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a \
+            || git fetch --quiet origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          git checkout --quiet FETCH_HEAD
+          test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
+          echo "SUKISU_HEAD=$(git rev-parse HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
             https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
           echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
