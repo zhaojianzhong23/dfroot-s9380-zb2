@@ -468,6 +468,8 @@ jobs:
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
           fi
           echo "clang: $(command -v clang || echo NOT_FOUND)"
+          # 35058 = 30000 + 996 + 4062. Pin the ko versionCode to the
+          # manager release so both report the same number.
           make -j"$(nproc)" \
             KDIR="$KDIR" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
@@ -476,7 +478,8 @@ jobs:
             CONFIG_KSU_SAMSUNG_RKP=y \
             CONFIG_KSU_SAMSUNG_DEFEX=y \
             CONFIG_KSU_TRACEPOINT_HOOK=y \
-            CONFIG_DEBUG_INFO_BTF_MODULES=
+            CONFIG_DEBUG_INFO_BTF_MODULES= \
+            RELEASE_COMMITS=4062
           ls -l kernelsu.ko
           echo "--- vermagic ---"
           strings kernelsu.ko | grep -m1 vermagic || true
@@ -494,6 +497,13 @@ jobs:
             echo "TRUSTED_SIG_OK: 0x35c/947ae944 (com.sukisu.nova)"
           else
             echo "FATAL: nova manager signature absent from ko"
+            exit 1
+          fi
+          if grep -qF "KernelSU version 35058" "$GITHUB_WORKSPACE/suki-66.strings"; then
+            echo "PINNED_VERSION_OK: 35058"
+          else
+            echo "FATAL: ko versionCode is not pinned to 35058"
+            grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-66.strings" | sort -u || true
             exit 1
           fi
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
@@ -541,6 +551,8 @@ jobs:
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
           fi
           echo "clang: $(command -v clang || echo NOT_FOUND)"
+          # 35058 = 30000 + 996 + 4062. Pin the ko versionCode to the
+          # manager release so both report the same number.
           make -j"$(nproc)" \
             KDIR="$KDIR" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 \
@@ -549,7 +561,8 @@ jobs:
             CONFIG_KSU_SAMSUNG_RKP=y \
             CONFIG_KSU_SAMSUNG_DEFEX=y \
             CONFIG_KSU_TRACEPOINT_HOOK=y \
-            CONFIG_DEBUG_INFO_BTF_MODULES=
+            CONFIG_DEBUG_INFO_BTF_MODULES= \
+            RELEASE_COMMITS=4062
           ls -l kernelsu.ko
           echo "--- vermagic ---"
           strings kernelsu.ko | grep -m1 vermagic || true
@@ -567,6 +580,13 @@ jobs:
             echo "TRUSTED_SIG_OK: 0x35c/947ae944 (com.sukisu.nova)"
           else
             echo "FATAL: nova manager signature absent from ko"
+            exit 1
+          fi
+          if grep -qF "KernelSU version 35058" "$GITHUB_WORKSPACE/suki-515.strings"; then
+            echo "PINNED_VERSION_OK: 35058"
+          else
+            echo "FATAL: ko versionCode is not pinned to 35058"
+            grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-515.strings" | sort -u || true
             exit 1
           fi
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
