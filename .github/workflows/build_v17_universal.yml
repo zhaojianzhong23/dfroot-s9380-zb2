@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v18 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.0.1 + BakaSU 35307 + SukiSU Nova, no settings page)
+name: Build DFRoot S9380 S25U - Unified v18 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.0.1 + BakaSU 35307 + SukiSU Nova, selinux kprobe fallback, no settings page)
 
 on:
   workflow_dispatch:
@@ -241,10 +241,16 @@ jobs:
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
           echo "SAMSUNG_PATCH_APPLIED"
           grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
             || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
           echo "SELINUX_BROAD_ROOT_OK"
+          grep -q 'diverting with a kprobe' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: selinux_hide kprobe fallback missing'; exit 1; }
+          grep -q 'sel_hide_route_slot' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: sel_hide_route_slot missing'; exit 1; }
+          echo "SELINUX_KPROBE_FALLBACK_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
           test -f kernel/include/ksu_samsung_kdp.h
@@ -345,10 +351,16 @@ jobs:
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
+          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
           echo "SAMSUNG_PATCH_APPLIED"
           grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
             || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
           echo "SELINUX_BROAD_ROOT_OK"
+          grep -q 'diverting with a kprobe' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: selinux_hide kprobe fallback missing'; exit 1; }
+          grep -q 'sel_hide_route_slot' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: sel_hide_route_slot missing'; exit 1; }
+          echo "SELINUX_KPROBE_FALLBACK_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
           test -f kernel/include/ksu_samsung_kdp.h
