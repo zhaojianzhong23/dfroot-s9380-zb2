@@ -478,11 +478,11 @@ jobs:
           echo "SELINUX_BROAD_ROOT_OK"
           # Kbuild derives KSU_VERSION from the live main commit count and its
           # own assignment swallows a command-line RELEASE_COMMITS, so patch the
-          # value itself: 35204 = 30000 + 996 + 4068 (the manager release).
-          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35204|' kernel/Kbuild
-          grep -q "^KSU_VERSION     := 35204" kernel/Kbuild \
+          # value itself: 35203 = the Nova 3.0.1 manager release (aligned, same as v18's 35058).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35203|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35203" kernel/Kbuild \
             || { echo "FATAL: Kbuild version pin failed"; exit 1; }
-          echo "VERSION_PINNED: 35204"
+          echo "VERSION_PINNED: 35203"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
@@ -516,10 +516,10 @@ jobs:
             echo "FATAL: nova manager signature absent from ko"
             exit 1
           fi
-          if grep -qF "KernelSU version 35204" "$GITHUB_WORKSPACE/suki-66.strings"; then
-            echo "PINNED_VERSION_OK: 35204"
+          if grep -qF "KernelSU version 35203" "$GITHUB_WORKSPACE/suki-66.strings"; then
+            echo "PINNED_VERSION_OK: 35203"
           else
-            echo "FATAL: ko versionCode is not pinned to 35204"
+            echo "FATAL: ko versionCode is not pinned to 35203"
             grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-66.strings" | sort -u || true
             exit 1
           fi
@@ -565,11 +565,11 @@ jobs:
           fi
           # Kbuild derives KSU_VERSION from the live main commit count and its
           # own assignment swallows a command-line RELEASE_COMMITS, so patch the
-          # value itself: 35204 = 30000 + 996 + 4068 (the manager release).
-          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35204|' kernel/Kbuild
-          grep -q "^KSU_VERSION     := 35204" kernel/Kbuild \
+          # value itself: 35203 = the Nova 3.0.1 manager release (aligned, same as v18's 35058).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35203|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35203" kernel/Kbuild \
             || { echo "FATAL: Kbuild version pin failed"; exit 1; }
-          echo "VERSION_PINNED: 35204"
+          echo "VERSION_PINNED: 35203"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
@@ -603,10 +603,10 @@ jobs:
             echo "FATAL: nova manager signature absent from ko"
             exit 1
           fi
-          if grep -qF "KernelSU version 35204" "$GITHUB_WORKSPACE/suki-515.strings"; then
-            echo "PINNED_VERSION_OK: 35204"
+          if grep -qF "KernelSU version 35203" "$GITHUB_WORKSPACE/suki-515.strings"; then
+            echo "PINNED_VERSION_OK: 35203"
           else
-            echo "FATAL: ko versionCode is not pinned to 35204"
+            echo "FATAL: ko versionCode is not pinned to 35203"
             grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-515.strings" | sort -u || true
             exit 1
           fi
@@ -766,7 +766,7 @@ jobs:
           python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35348 ksud:', len(d), 'bytes'); assert b'uapi: 7' in d and len(d) > 5_000_000, 'bakasu 35348 ksud (uapi7) not found'"
           python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v210.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.0 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
           # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
-          # (35000=liblaapkjdiji.so, 35204=libhbcotpfrnu.so). Identify it by
+          # (35000=liblaapkjdiji.so, 35203=libkbsvqhkxsx.so). Identify it by
           # shape (>1MB, carries late-load + uapi 6/7), never by a fixed name.
           python3 - <<'PYNOVA'
           import zipfile
@@ -782,7 +782,7 @@ jobs:
           if chosen is None:
               raise SystemExit('FATAL: no ksud-like so found in sukisu_nova.apk')
           open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_nova.so', 'wb').write(chosen[1])
-          print('nova 35204 ksud:', chosen[0], len(chosen[1]), 'bytes')
+          print('nova 35203 ksud:', chosen[0], len(chosen[1]), 'bytes')
           PYNOVA
           ls -lh dfroot/app/src/main/jniLibs/arm64-v8a/
 
