@@ -767,7 +767,7 @@ jobs:
           python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v210.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.0 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
           # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
           # (35000=liblaapkjdiji.so, 35204=libhbcotpfrnu.so). Identify it by
-          # shape (>1MB, carries late-load + uapi 6), never by a fixed name.
+          # shape (>1MB, carries late-load + uapi 6/7), never by a fixed name.
           python3 - <<'PYNOVA'
           import zipfile
           z = zipfile.ZipFile('assets/sukisu_nova.apk')
@@ -776,7 +776,7 @@ jobs:
               if not (name.startswith('lib/arm64-v8a/') and name.endswith('.so')):
                   continue
               blob = z.read(name)
-              if len(blob) > 1_000_000 and b'late-load' in blob and b'uapi: 6' in blob:
+              if len(blob) > 1_000_000 and b'late-load' in blob and (b'uapi: 6' in blob or b'uapi: 7' in blob):
                   chosen = (name, blob)
                   break
           if chosen is None:
