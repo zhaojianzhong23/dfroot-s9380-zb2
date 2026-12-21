@@ -967,36 +967,24 @@ jobs:
           print('APK_CONTENT_VERIFIED')
           PY
 
-      - name: Commit output
+      - name: Release v19 APK (bypass 100MB git limit)
         if: always()
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd "$GITHUB_WORKSPACE"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git config user.name "ci"
-          git config user.email "ci@users.noreply.github.com"
-          git add -f out/*.apk 2>/dev/null || true
-          if git diff --cached --quiet; then
-            echo "nothing to commit"
-            exit 0
-          fi
-          git commit -q -m "CI output: Universal v19 (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, no settings page)"
-          # Several S25U pipelines often finish within seconds of each other and
-          # race for main; retry with a rebase instead of failing the whole build.
-          for attempt in 1 2 3 4 5; do
-            git fetch --quiet origin main
-            if ! git rebase -X theirs --quiet origin/main; then
-              git rebase --abort || true
-              git reset --soft origin/main
-              git add -f out/*.apk
-              git commit -q -m "CI output: Universal v19 (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, no settings page)" || true
-            fi
-            if git push --quiet origin HEAD:main; then
-              echo "PUSH_OK attempt $attempt"
-              exit 0
-            fi
-            echo "push attempt $attempt rejected, retrying"
-            sleep 10
-          done
-          echo "FATAL: could not push output after 5 attempts"
-          exit 1
+          APK="out/DFRoot-4.7-Unified-v19-Universal.apk"
+          if [ ! -s "$APK" ]; then echo "::error::APK 未生成"; exit 1; fi
+          echo "APK: $(stat -c%s "$APK") bytes"
+          sha256sum "$APK"
+          # 删旧 release（若有）后重建，asset 上传限制 2GB，不受 git 100MB 限制
+          gh release delete v19-universal --yes --cleanup-tag 2>/dev/null || true
+          gh release create v19-universal "$APK" \
+            --title "DFRoot v19 Universal (S23U 5.15 + S25U 6.6)" \
+            --notes "New managers: BakaSU 35348, FinaSU 2.1.0, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
+            --target "$GITHUB_SHA" || {
+              echo "::error::release 创建失败"; exit 1;
+            }
+          echo "RELEASE_OK"
+          gh release view v19-universal --json assets,url
