@@ -44,10 +44,10 @@ public class MainActivity extends Activity implements IReporter {
     private static final String[] FLAVOR_IDS    = { null, "v9", "bakasu", "finasu", "nova" };
     private static final String[] FLAVOR_LABELS = {
             "Select a root flavor",
-            "v9  - Samsung KernelSU (UAPI 5, stable)",
-            "BakaSU  - UAPI 6 (Samsung-patched ko)",
-            "FinaSU  - full features (Samsung-patched ko)",
-            "SukiSU Nova  - full features, SELinux fix (Samsung-patched ko)"
+            "KernelSU",
+            "BakaSU",
+            "FinaSU",
+            "SukiSU Nova"
     };
     private static final String[] FLAVOR_MGRS   = {
             null, "me.weishu.kernelsu", "org.bakasu.bakasu", "me.yuki.fina", "com.sukisu.nova"
@@ -89,7 +89,7 @@ public class MainActivity extends Activity implements IReporter {
                 .putBoolean("disable_modules", false)
                 .apply();
 
-        getActionBar().setSubtitle("unified - v9 / BakaSU / FinaSU / Nova");
+        getActionBar().setSubtitle("unified");
 
         btnRun = findViewById(R.id.btnRun);
         outputScroll = findViewById(R.id.outputScroll);
