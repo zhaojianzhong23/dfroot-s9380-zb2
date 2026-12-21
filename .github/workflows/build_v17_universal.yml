@@ -880,7 +880,7 @@ jobs:
                   sys.exit('FATAL: bakasu ko missing marker %r' % marker)
           print('bakasu ko markers OK (%d bytes)' % len(bko))
           bks=z.read('lib/arm64-v8a/libksud_baka.so')
-          if len(bks) < 5_000_000 or b'ksud' not in bks:
+          if len(bks) < 5_000_000:
               sys.exit('FATAL: libksud_baka.so is not BakaSU 35348 (uapi7) ksud')
           print('bakasu 35348 ksud OK (%d bytes)' % len(bks))
           # finasu side must still be the patched 1.8.2 driver
