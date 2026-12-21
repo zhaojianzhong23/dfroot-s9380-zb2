@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v18 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.0.2 + BakaSU 35307 + SukiSU Nova, selinux kprobe fallback, no settings page)
+name: Build DFRoot S9380 S25U - Unified v19 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, selinux kprobe fallback, no settings page)
 
 on:
   workflow_dispatch:
@@ -8,8 +8,8 @@ on:
       - '.github/workflows/build_v17_universal.yml'
       - 'patch/unified/**'
       - 'patch/finasu/**'
-      - 'assets/finasu_v202.apk'
-      - 'assets/bakasu_35307.apk'
+      - 'assets/finasu_v210.apk'
+      - 'assets/bakasu_35348.apk'
       - 'assets/sukisu_nova.apk'
       - 'TRIGGER_V17_UNIVERSAL'
 
@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 # S25U (SM-S9380, 6.6-android15) - v9: the build the previous rounds were
-# pointing at. FinaSU 2.0.2 kernel driver PLUS the Samsung compatibility layer,
+# pointing at. FinaSU 2.1.0 kernel driver PLUS the Samsung compatibility layer,
 # ported from the public Root-My-Galaxy-Payloads delta:
 #   - KDP  : creds released via kdp_usecount_dec_and_test(), installed through
 #            prepare_ro_creds() on a workqueue + kdp_assign_pgd().
@@ -33,9 +33,9 @@ permissions:
 #
 # One APK (df.root.unified) with a flavor selector:
 #  - v9     : Samsung KernelSU ksud (embedded Samsung ko, UAPI 5), manager me.weishu.kernelsu
-#  - bakasu : Samsung-patched BakaSU 35307 ko (commit dca70aef + 35307 patch)
-#             insmod'd by the 35307 ksud, manager org.bakasu.bakasu (cert d3469712).
-#  - finasu : Samsung-patched FinaSU 2.0.2 ko (+ broad-root DEFEX fix so the
+#  - bakasu : Samsung-patched BakaSU 35348 ko (commit fa2d5e6 + 35348 patch)
+#             insmod'd by the 35348 ksud, manager org.bakasu.bakasu (cert d3469712).
+#  - finasu : Samsung-patched FinaSU 2.1.0 ko (+ broad-root DEFEX fix so the
 #             SELinux mode switch can actually be turned on + kprobe fallback for
 #             the RKP-refused patch_text), manager me.yuki.fina.
 #  - nova   : Samsung-patched SukiSU Nova ko (own source, same Samsung layer
@@ -126,23 +126,23 @@ jobs:
           path: artifacts/*.ko
 
   build-bakasu-ko-66:
-    name: Build Samsung-patched BakaSU 35307 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched BakaSU 35348 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
-      - name: Clone BakaSU 35307 + apply Samsung 35307 patch + build
+      - name: Clone BakaSU 35348 + apply Samsung 35348 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/Baka-SU/BakaSU.git /tmp/baka
           cd /tmp/baka
-          git checkout --quiet dca70aefe5dc9e3abc09f2998ac643ffc83fd60f
+          git checkout --quiet fa2d5e6d9b12ad1afea5e3c36463aca3ef6b42cd
           echo "HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35307.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35348.patch
           git apply --check /tmp/samsung.patch && git apply /tmp/samsung.patch \
             && echo "PATCH_APPLIED_OK" \
             || { echo "FATAL: BakaSU Samsung patch failed"; exit 1; }
@@ -175,23 +175,23 @@ jobs:
           path: artifacts/*.ko
 
   build-bakasu-ko-515:
-    name: Build Samsung-patched BakaSU 35307 kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched BakaSU 35348 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
-      - name: Clone BakaSU 35307 + apply Samsung 35307 patch + build
+      - name: Clone BakaSU 35348 + apply Samsung 35348 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/Baka-SU/BakaSU.git /tmp/baka
           cd /tmp/baka
-          git checkout --quiet dca70aefe5dc9e3abc09f2998ac643ffc83fd60f
+          git checkout --quiet fa2d5e6d9b12ad1afea5e3c36463aca3ef6b42cd
           echo "HEAD=$(git rev-parse HEAD) count=$(git rev-list --count HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35307.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/resukisu/samsung-compat-35348.patch
           if git apply --check /tmp/samsung.patch; then
             git apply /tmp/samsung.patch
             echo "PATCH_APPLIED_OK"
@@ -224,25 +224,25 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-66:
-    name: Build Samsung-patched FinaSU 2.0.2 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched FinaSU 2.1.0 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.0.2 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.1.0 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet e2be5f05de1a1b8e765f8f8729b3965b9fc459fc
+          git checkout --quiet 4a9b5d6a775c
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
           echo "SAMSUNG_PATCH_APPLIED"
           grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
             || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
@@ -334,25 +334,25 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-515:
-    name: Build Samsung-patched FinaSU 2.0.2 kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched FinaSU 2.1.0 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.0.2 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.1.0 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet e2be5f05de1a1b8e765f8f8729b3965b9fc459fc
+          git checkout --quiet 4a9b5d6a775c
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
-          git apply --verbose "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
           echo "SAMSUNG_PATCH_APPLIED"
           grep -q 'samsung_defex_broad_root' kernel/compat/samsung_defex.c \
             || { echo 'FATAL: broad-root SELinux fix missing'; exit 1; }
@@ -450,23 +450,23 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
-      - name: Clone SukiSU Nova + apply Samsung 35175 patch + build
+      - name: Clone SukiSU Nova + apply Samsung 35204 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          # d481f4d0 is not a head of any live branch, so a plain clone has no
+          # 0635e35c is not a head of any live branch, so a plain clone has no
           # tree object for it ("unable to read tree"). Fetch that exact object.
           git init --quiet /tmp/suki
           cd /tmp/suki
           git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
-          git fetch --quiet --depth 1 origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a \
-            || git fetch --quiet origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          git fetch --quiet --depth 1 origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5 \
+            || git fetch --quiet origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5
           git checkout --quiet FETCH_HEAD
           test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
           echo "SUKISU_HEAD=$(git rev-parse HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35204.patch
           echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
           git apply --check /tmp/samsung.patch && git apply /tmp/samsung.patch \
             && echo "PATCH_APPLIED_OK" \
@@ -478,11 +478,11 @@ jobs:
           echo "SELINUX_BROAD_ROOT_OK"
           # Kbuild derives KSU_VERSION from the live main commit count and its
           # own assignment swallows a command-line RELEASE_COMMITS, so patch the
-          # value itself: 35058 = 30000 + 996 + 4062 (the manager release).
-          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35058|' kernel/Kbuild
-          grep -q "^KSU_VERSION     := 35058" kernel/Kbuild \
+          # value itself: 35204 = 30000 + 996 + 4068 (the manager release).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35204|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35204" kernel/Kbuild \
             || { echo "FATAL: Kbuild version pin failed"; exit 1; }
-          echo "VERSION_PINNED: 35058"
+          echo "VERSION_PINNED: 35204"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
@@ -516,10 +516,10 @@ jobs:
             echo "FATAL: nova manager signature absent from ko"
             exit 1
           fi
-          if grep -qF "KernelSU version 35058" "$GITHUB_WORKSPACE/suki-66.strings"; then
-            echo "PINNED_VERSION_OK: 35058"
+          if grep -qF "KernelSU version 35204" "$GITHUB_WORKSPACE/suki-66.strings"; then
+            echo "PINNED_VERSION_OK: 35204"
           else
-            echo "FATAL: ko versionCode is not pinned to 35058"
+            echo "FATAL: ko versionCode is not pinned to 35204"
             grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-66.strings" | sort -u || true
             exit 1
           fi
@@ -539,23 +539,23 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
-      - name: Clone SukiSU Nova + apply Samsung 35175 patch + build
+      - name: Clone SukiSU Nova + apply Samsung 35204 patch + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          # d481f4d0 is not a head of any live branch, so a plain clone has no
+          # 0635e35c is not a head of any live branch, so a plain clone has no
           # tree object for it ("unable to read tree"). Fetch that exact object.
           git init --quiet /tmp/suki
           cd /tmp/suki
           git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
-          git fetch --quiet --depth 1 origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a \
-            || git fetch --quiet origin d481f4d0965a418fbe5bb7d9986306d6f5d3735a
+          git fetch --quiet --depth 1 origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5 \
+            || git fetch --quiet origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5
           git checkout --quiet FETCH_HEAD
           test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
           echo "SUKISU_HEAD=$(git rev-parse HEAD)"
           curl -fL --retry 3 -o /tmp/samsung.patch \
-            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35175.patch
+            https://raw.githubusercontent.com/xorpix/Root-My-Galaxy-Ultra/main/backends/sukisu/samsung-compat-35204.patch
           echo "patch_sha256=$(sha256sum /tmp/samsung.patch | cut -d' ' -f1)"
           if git apply --check /tmp/samsung.patch; then
             git apply /tmp/samsung.patch
@@ -565,11 +565,11 @@ jobs:
           fi
           # Kbuild derives KSU_VERSION from the live main commit count and its
           # own assignment swallows a command-line RELEASE_COMMITS, so patch the
-          # value itself: 35058 = 30000 + 996 + 4062 (the manager release).
-          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35058|' kernel/Kbuild
-          grep -q "^KSU_VERSION     := 35058" kernel/Kbuild \
+          # value itself: 35204 = 30000 + 996 + 4068 (the manager release).
+          sed -i -E 's|^KSU_VERSION[[:space:]]*:=.*|KSU_VERSION     := 35204|' kernel/Kbuild
+          grep -q "^KSU_VERSION     := 35204" kernel/Kbuild \
             || { echo "FATAL: Kbuild version pin failed"; exit 1; }
-          echo "VERSION_PINNED: 35058"
+          echo "VERSION_PINNED: 35204"
           cd /tmp/suki/kernel
           if [ -d /opt/ddk/clang/clang-r536225/bin ]; then
             export PATH="/opt/ddk/clang/clang-r536225/bin:$PATH"
@@ -603,10 +603,10 @@ jobs:
             echo "FATAL: nova manager signature absent from ko"
             exit 1
           fi
-          if grep -qF "KernelSU version 35058" "$GITHUB_WORKSPACE/suki-515.strings"; then
-            echo "PINNED_VERSION_OK: 35058"
+          if grep -qF "KernelSU version 35204" "$GITHUB_WORKSPACE/suki-515.strings"; then
+            echo "PINNED_VERSION_OK: 35204"
           else
-            echo "FATAL: ko versionCode is not pinned to 35058"
+            echo "FATAL: ko versionCode is not pinned to 35204"
             grep -o "KernelSU version [0-9]*" "$GITHUB_WORKSPACE/suki-515.strings" | sort -u || true
             exit 1
           fi
@@ -626,27 +626,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The FinaSU 2.0.2 manager APK is fetched here instead of being stored in
+      # The FinaSU 2.1.0 manager APK is fetched here instead of being stored in
       # the repo: it is 29 MB and GitHub's own runners can pull it faster than
       # a repo copy can be kept in sync. The sha256 pins the exact build.
-      - name: Fetch FinaSU v2.0.2 manager APK
+      - name: Fetch FinaSU v2.1.0 manager APK
         run: |
           set -euo pipefail
           mkdir -p assets
-          if [ ! -s assets/finasu_v202.apk ]; then
+          if [ ! -s assets/finasu_v210.apk ]; then
             curl -fL --retry 4 --retry-all-errors \
-              -o assets/finasu_v202.apk \
-              https://github.com/LyraVoid/FinaSU/releases/download/v2.0.2/FinaSU_v2.0.2_33394-release.apk
+              -o assets/finasu_v210.apk \
+              https://github.com/LyraVoid/FinaSU/releases/download/v2.1.0/FinaSU_v2.1.0_33447-release.apk
           fi
-          test -s assets/finasu_v202.apk || { echo 'FATAL: FinaSU 2.0.2 APK missing'; exit 1; }
-          echo "finasu apk: $(stat -c%s assets/finasu_v202.apk) bytes"
-          sha256sum assets/finasu_v202.apk
+          test -s assets/finasu_v210.apk || { echo 'FATAL: FinaSU 2.1.0 APK missing'; exit 1; }
+          echo "finasu apk: $(stat -c%s assets/finasu_v210.apk) bytes"
+          sha256sum assets/finasu_v210.apk
           python3 - <<'EOF'
           import zipfile
-          z = zipfile.ZipFile('assets/finasu_v202.apk')
+          z = zipfile.ZipFile('assets/finasu_v210.apk')
           names = z.namelist()
           assert any(n.endswith('lib/arm64-v8a/libksud.so') for n in names), 'FinaSU APK has no libksud.so'
-          print('FinaSU 2.0.2 APK sanity OK')
+          print('FinaSU 2.1.0 APK sanity OK')
           EOF
 
       - uses: actions/download-artifact@v4
@@ -698,7 +698,7 @@ jobs:
 
           echo "--- rename: applicationId df.root.unified, label DFRoot Unified ---"
           sed -i 's/applicationId = "df.root"/applicationId = "df.root.unified"/' dfroot/app/build.gradle.kts
-          sed -i 's/android:label="DFRoot"/android:label="DFRoot v18 Universal"/' dfroot/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="DFRoot"/android:label="DFRoot v19 Universal"/' dfroot/app/src/main/AndroidManifest.xml
           grep -n "applicationId\|namespace" dfroot/app/build.gradle.kts
           grep -n "android:label" dfroot/app/src/main/AndroidManifest.xml
 
@@ -760,13 +760,13 @@ jobs:
           cp assets/libksud.so dfroot/app/src/main/jniLibs/arm64-v8a/libksud_v9.so
           echo "v9 ksud md5: $(md5sum dfroot/app/src/main/jniLibs/arm64-v8a/libksud_v9.so | cut -d' ' -f1)"
 
-          # BakaSU 35307 flavor: Samsung-patched ko + 35307 manager/ksud.
+          # BakaSU 35348 flavor: Samsung-patched ko + 35348 manager/ksud.
           # Package name is org.bakasu.bakasu; ko still trusts cert d3469712.
-          cp assets/bakasu_35307.apk /tmp/baka_mgr.apk
-          python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35307 ksud:', len(d), 'bytes'); assert b'gdca70aef' in d, 'bakasu ksud is not 35307'"
-          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v202.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.0.2 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
+          cp assets/bakasu_35348.apk /tmp/baka_mgr.apk
+          python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35348 ksud:', len(d), 'bytes'); assert b'uapi: 7' in d and len(d) > 5_000_000, 'bakasu 35348 ksud (uapi7) not found'"
+          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v210.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.0 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
           # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
-          # (35000=liblaapkjdiji.so, 35058=libhbcotpfrnu.so). Identify it by
+          # (35000=liblaapkjdiji.so, 35204=libhbcotpfrnu.so). Identify it by
           # shape (>1MB, carries late-load + uapi 6), never by a fixed name.
           python3 - <<'PYNOVA'
           import zipfile
@@ -782,7 +782,7 @@ jobs:
           if chosen is None:
               raise SystemExit('FATAL: no ksud-like so found in sukisu_nova.apk')
           open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_nova.so', 'wb').write(chosen[1])
-          print('nova 35058 ksud:', chosen[0], len(chosen[1]), 'bytes')
+          print('nova 35204 ksud:', chosen[0], len(chosen[1]), 'bytes')
           PYNOVA
           ls -lh dfroot/app/src/main/jniLibs/arm64-v8a/
 
@@ -790,7 +790,7 @@ jobs:
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
-          cp assets/finasu_v202.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/finasu_v210.apk dfroot/app/src/main/assets/mgr_fina.apk
           cp assets/sukisu_nova.apk dfroot/app/src/main/assets/mgr_nova.apk
           # v17 universal: both KMIs ship side by side; ExploitRunner picks the
           # one matching this device at runtime.
@@ -858,7 +858,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v18-Universal.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v19-Universal.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
@@ -866,13 +866,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v18-Universal.apk"
+          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v19-Universal.apk"
           test -s "$APK"
           python3 - "$APK" <<'PY'
           import zipfile,hashlib,struct,sys
           apk=sys.argv[1]
           z=zipfile.ZipFile(apk)
-          # bakasu 35307: freshly built ko, so verify markers + manager cert match
+          # bakasu 35348: freshly built ko, so verify markers + manager cert match
           bko=z.read('assets/ko/android15-6.6/kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX',
                          b'd3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64']:
@@ -880,9 +880,9 @@ jobs:
                   sys.exit('FATAL: bakasu ko missing marker %r' % marker)
           print('bakasu ko markers OK (%d bytes)' % len(bko))
           bks=z.read('lib/arm64-v8a/libksud_baka.so')
-          if b'gdca70aef' not in bks:
-              sys.exit('FATAL: libksud_baka.so is not BakaSU 35307 ksud')
-          print('bakasu 35307 ksud OK (%d bytes)' % len(bks))
+          if b'uapi: 7' not in bks or len(bks) < 5_000_000:
+              sys.exit('FATAL: libksud_baka.so is not BakaSU 35348 (uapi7) ksud')
+          print('bakasu 35348 ksud OK (%d bytes)' % len(bks))
           # finasu side must still be the patched 1.8.2 driver
           fina=z.read('assets/ko/android15-6.6/finasu-kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX', b'falling back to syscall kprobes',
@@ -980,7 +980,7 @@ jobs:
             echo "nothing to commit"
             exit 0
           fi
-          git commit -q -m "CI output: Universal v18 (S23U 5.15 + S25U 6.6, FinaSU 2.0.2 + BakaSU 35307 + SukiSU Nova, no settings page)"
+          git commit -q -m "CI output: Universal v19 (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, no settings page)"
           # Several S25U pipelines often finish within seconds of each other and
           # race for main; retry with a rebase instead of failing the whole build.
           for attempt in 1 2 3 4 5; do
@@ -989,7 +989,7 @@ jobs:
               git rebase --abort || true
               git reset --soft origin/main
               git add -f out/*.apk
-              git commit -q -m "CI output: Universal v18 (S23U 5.15 + S25U 6.6, FinaSU 2.0.2 + BakaSU 35307 + SukiSU Nova, no settings page)" || true
+              git commit -q -m "CI output: Universal v19 (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, no settings page)" || true
             fi
             if git push --quiet origin HEAD:main; then
               echo "PUSH_OK attempt $attempt"
