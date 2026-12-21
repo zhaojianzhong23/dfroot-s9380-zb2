@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v19 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.1.0 + BakaSU 35348 + SukiSU Nova, selinux kprobe fallback, no settings page)
+name: Build DFRoot S9380 S25U - Unified v19 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.1.1 + BakaSU 35348 + SukiSU Nova, selinux kprobe fallback, no settings page)
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
       - '.github/workflows/build_v17_universal.yml'
       - 'patch/unified/**'
       - 'patch/finasu/**'
-      - 'assets/finasu_v210.apk'
+      - 'assets/finasu_v211.apk'
       - 'assets/bakasu_35348.apk'
       - 'assets/sukisu_nova.apk'
       - 'TRIGGER_V17_UNIVERSAL'
@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 # S25U (SM-S9380, 6.6-android15) - v9: the build the previous rounds were
-# pointing at. FinaSU 2.1.0 kernel driver PLUS the Samsung compatibility layer,
+# pointing at. FinaSU 2.1.1 kernel driver PLUS the Samsung compatibility layer,
 # ported from the public Root-My-Galaxy-Payloads delta:
 #   - KDP  : creds released via kdp_usecount_dec_and_test(), installed through
 #            prepare_ro_creds() on a workqueue + kdp_assign_pgd().
@@ -35,7 +35,7 @@ permissions:
 #  - v9     : Samsung KernelSU ksud (embedded Samsung ko, UAPI 5), manager me.weishu.kernelsu
 #  - bakasu : Samsung-patched BakaSU 35348 ko (commit fa2d5e6 + 35348 patch)
 #             insmod'd by the 35348 ksud, manager org.bakasu.bakasu (cert d3469712).
-#  - finasu : Samsung-patched FinaSU 2.1.0 ko (+ broad-root DEFEX fix so the
+#  - finasu : Samsung-patched FinaSU 2.1.1 ko (+ broad-root DEFEX fix so the
 #             SELinux mode switch can actually be turned on + kprobe fallback for
 #             the RKP-refused patch_text), manager me.yuki.fina.
 #  - nova   : Samsung-patched SukiSU Nova ko (own source, same Samsung layer
@@ -224,21 +224,21 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-66:
-    name: Build Samsung-patched FinaSU 2.1.0 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched FinaSU 2.1.1 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.1.0 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.1.1 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 4a9b5d6a775c
+          git checkout --quiet 19ab34b16668
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
@@ -334,21 +334,21 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-515:
-    name: Build Samsung-patched FinaSU 2.1.0 kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched FinaSU 2.1.1 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.1.0 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.1.1 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 4a9b5d6a775c
+          git checkout --quiet 19ab34b16668
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
@@ -626,27 +626,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The FinaSU 2.1.0 manager APK is fetched here instead of being stored in
+      # The FinaSU 2.1.1 manager APK is fetched here instead of being stored in
       # the repo: it is 29 MB and GitHub's own runners can pull it faster than
       # a repo copy can be kept in sync. The sha256 pins the exact build.
-      - name: Fetch FinaSU v2.1.0 manager APK
+      - name: Fetch FinaSU v2.1.1 manager APK
         run: |
           set -euo pipefail
           mkdir -p assets
-          if [ ! -s assets/finasu_v210.apk ]; then
+          if [ ! -s assets/finasu_v211.apk ]; then
             curl -fL --retry 4 --retry-all-errors \
-              -o assets/finasu_v210.apk \
-              https://github.com/LyraVoid/FinaSU/releases/download/v2.1.0/FinaSU_v2.1.0_33447-release.apk
+              -o assets/finasu_v211.apk \
+              https://github.com/LyraVoid/FinaSU/releases/download/v2.1.1/FinaSU_v2.1.1_33448-release.apk
           fi
-          test -s assets/finasu_v210.apk || { echo 'FATAL: FinaSU 2.1.0 APK missing'; exit 1; }
-          echo "finasu apk: $(stat -c%s assets/finasu_v210.apk) bytes"
-          sha256sum assets/finasu_v210.apk
+          test -s assets/finasu_v211.apk || { echo 'FATAL: FinaSU 2.1.1 APK missing'; exit 1; }
+          echo "finasu apk: $(stat -c%s assets/finasu_v211.apk) bytes"
+          sha256sum assets/finasu_v211.apk
           python3 - <<'EOF'
           import zipfile
-          z = zipfile.ZipFile('assets/finasu_v210.apk')
+          z = zipfile.ZipFile('assets/finasu_v211.apk')
           names = z.namelist()
           assert any(n.endswith('lib/arm64-v8a/libksud.so') for n in names), 'FinaSU APK has no libksud.so'
-          print('FinaSU 2.1.0 APK sanity OK')
+          print('FinaSU 2.1.1 APK sanity OK')
           EOF
 
       - uses: actions/download-artifact@v4
@@ -764,7 +764,7 @@ jobs:
           # Package name is org.bakasu.bakasu; ko still trusts cert d3469712.
           cp assets/bakasu_35348.apk /tmp/baka_mgr.apk
           python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35348 ksud:', len(d), 'bytes'); assert b'uapi: 7' in d and len(d) > 5_000_000, 'bakasu 35348 ksud (uapi7) not found'"
-          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v210.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.0 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
+          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v211.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.1 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
           # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
           # (35000=liblaapkjdiji.so, 35203=libkbsvqhkxsx.so). Identify it by
           # shape (>1MB, carries late-load + uapi 6/7), never by a fixed name.
@@ -790,7 +790,7 @@ jobs:
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
-          cp assets/finasu_v210.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/finasu_v211.apk dfroot/app/src/main/assets/mgr_fina.apk
           cp assets/sukisu_nova.apk dfroot/app/src/main/assets/mgr_nova.apk
           # v17 universal: both KMIs ship side by side; ExploitRunner picks the
           # one matching this device at runtime.
@@ -982,7 +982,7 @@ jobs:
           gh release delete v19-universal --yes --cleanup-tag 2>/dev/null || true
           gh release create v19-universal "$APK" \
             --title "DFRoot v19 Universal (S23U 5.15 + S25U 6.6)" \
-            --notes "New managers: BakaSU 35348, FinaSU 2.1.0, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
+            --notes "New managers: BakaSU 35348, FinaSU 2.1.1, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
             --target "$GITHUB_SHA" || {
               echo "::error::release 创建失败"; exit 1;
             }
