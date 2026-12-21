@@ -455,13 +455,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          # 0635e35c is not a head of any live branch, so a plain clone has no
+          # 4d2be920 is not a head of any live branch, so a plain clone has no
           # tree object for it ("unable to read tree"). Fetch that exact object.
           git init --quiet /tmp/suki
           cd /tmp/suki
           git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
-          git fetch --quiet --depth 1 origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5 \
-            || git fetch --quiet origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5
+          git fetch --quiet --depth 1 origin 4d2be92086794b33afad813e7e032dab99a97623 \
+            || git fetch --quiet origin 4d2be92086794b33afad813e7e032dab99a97623
           git checkout --quiet FETCH_HEAD
           test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
           echo "SUKISU_HEAD=$(git rev-parse HEAD)"
@@ -544,13 +544,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
-          # 0635e35c is not a head of any live branch, so a plain clone has no
+          # 4d2be920 is not a head of any live branch, so a plain clone has no
           # tree object for it ("unable to read tree"). Fetch that exact object.
           git init --quiet /tmp/suki
           cd /tmp/suki
           git remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
-          git fetch --quiet --depth 1 origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5 \
-            || git fetch --quiet origin 0635e35c6e6348f3be3502b1cadc56dfa9684ba5
+          git fetch --quiet --depth 1 origin 4d2be92086794b33afad813e7e032dab99a97623 \
+            || git fetch --quiet origin 4d2be92086794b33afad813e7e032dab99a97623
           git checkout --quiet FETCH_HEAD
           test -f kernel/Kbuild || { echo 'FATAL: SukiSU checkout is empty'; exit 1; }
           echo "SUKISU_HEAD=$(git rev-parse HEAD)"
