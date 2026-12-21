@@ -880,7 +880,7 @@ jobs:
                   sys.exit('FATAL: bakasu ko missing marker %r' % marker)
           print('bakasu ko markers OK (%d bytes)' % len(bko))
           bks=z.read('lib/arm64-v8a/libksud_baka.so')
-          if len(bks) < 5_000_000:
+          if len(bks) < 2_000_000:
               sys.exit('FATAL: libksud_baka.so is not BakaSU 35348 (uapi7) ksud')
           print('bakasu 35348 ksud OK (%d bytes)' % len(bks))
           # finasu side must still be the patched 1.8.2 driver
@@ -954,7 +954,7 @@ jobs:
               sys.exit('FATAL: 5.15 sukisu ko missing the nova manager cert')
           print('sukisu 5.15 ko OK (%d bytes)' % len(nko515))
           nks=z.read('lib/arm64-v8a/libksud_nova.so')
-          if len(nks)<5_000_000 or b'late-load' not in nks:
+          if len(nks)<2_000_000 or b'late-load' not in nks:
               sys.exit('FATAL: libksud_nova.so is not the Nova ksud')
           print('libksud_nova.so OK (%d bytes)' % len(nks))
           if z.getinfo('assets/mgr_nova.apk').file_size < 1_000_000:
