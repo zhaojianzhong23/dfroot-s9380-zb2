@@ -34,23 +34,11 @@ public class MainActivity extends Activity implements IReporter {
     private Button btnRun;
     private ScrollView outputScroll;
     private TextView outputView;
-    private Spinner spinnerMethod;
     private Spinner spinnerFlavor;
     private Context mDeCtx;
     private final Handler mMain = new Handler(Looper.getMainLooper());
     private final Executor mExec = Executors.newSingleThreadExecutor();
     private int mValidFlavorPos = 0;
-    private int mValidMethodPos = 0;
-
-    /* v20: exploit (CVE) selector shown above the manager selector.
-     *   143466   -> CVE-2026-143466 (UAR / IPV6_ADDRFORM)
-     *   original -> CVE-2026-43284 (DirtyFrag page-cache write, the v18/v19 path) */
-    private static final String[] METHOD_IDS    = { null, "143466", "original" };
-    private static final String[] METHOD_LABELS = {
-            "Select exploit (CVE)",
-            "CVE-2026-143466 (UAR / IPV6_ADDRFORM)",
-            "CVE-2026-43284 (original / DirtyFrag)"
-    };
 
     /* flavor label -> (id, manager package). Order matches the spinner entries. */
     private static final String[] FLAVOR_IDS    = { null, "v9", "bakasu", "finasu", "nova", "onesu" };
@@ -108,32 +96,7 @@ public class MainActivity extends Activity implements IReporter {
         btnRun = findViewById(R.id.btnRun);
         outputScroll = findViewById(R.id.outputScroll);
         outputView = findViewById(R.id.outputView);
-        spinnerMethod = findViewById(R.id.spinnerMethod);
         spinnerFlavor = findViewById(R.id.spinnerFlavor);
-
-        List<String> methodEntries = new ArrayList<>();
-        for (String s : METHOD_LABELS) methodEntries.add(s);
-        ArrayAdapter<String> methodAdapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_spinner_item, methodEntries) {
-            @Override
-            public boolean isEnabled(int pos) { return pos != 0; }
-        };
-        methodAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinnerMethod.setAdapter(methodAdapter);
-        spinnerMethod.setSelection(0);
-        spinnerMethod.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
-                if (pos == 0) { mValidMethodPos = 0; updateRunButton(); return; }
-                mValidMethodPos = pos;
-                SharedPreferences prefs = mDeCtx.getSharedPreferences(
-                        ExploitRunner.PREFS_NAME, Context.MODE_PRIVATE);
-                prefs.edit().putString(ExploitRunner.PREF_METHOD, METHOD_IDS[pos]).apply();
-                updateRunButton();
-            }
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {}
-        });
 
         List<String> entries = new ArrayList<>();
         for (String s : FLAVOR_LABELS) entries.add(s);
@@ -190,7 +153,7 @@ public class MainActivity extends Activity implements IReporter {
     }
 
     private void updateRunButton() {
-        btnRun.setEnabled(mValidMethodPos >= 1 && mValidFlavorPos >= 1 && !new File("/dev/df").exists());
+        btnRun.setEnabled(mValidFlavorPos >= 1 && !new File("/dev/df").exists());
     }
 
     private void runExploit() {
