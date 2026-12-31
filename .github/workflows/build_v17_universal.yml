@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v20 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.2.3 + BakaSU 35353 + SukiSU Nova + OneSU 2.1, selinux kprobe fallback, no settings page)
+name: Build DFRoot S9380 S25U - Unified v21 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.2.3 + BakaSU 35353 + SukiSU Nova + OneSU 2.1, OneSU RKP callthru fix, selinux kprobe fallback, no settings page)
 
 on:
   workflow_dispatch:
@@ -8,6 +8,7 @@ on:
       - '.github/workflows/build_v17_universal.yml'
       - 'patch/unified/**'
       - 'patch/finasu/**'
+      - 'patch/onesu/**'
       - 'assets/finasu_v223.apk'
       - 'assets/bakasu_35367.apk'
       - 'assets/sukisu_nova.apk'
@@ -639,6 +640,7 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
+      - uses: actions/checkout@v4
       - name: Clone OneSU 2.1 + build
         shell: bash
         run: |
@@ -648,6 +650,15 @@ jobs:
           cd /tmp/onesu
           git checkout --quiet d032d74625186d76e5575aa55b13d060e4e77d76
           echo "ONESU_HEAD=$(git rev-parse HEAD)"
+          # selinux_hide + Samsung RKP: on RKP devices the hook's original call
+          # must go through the branch stub or it recurses (stack overflow ->
+          # auto reboot as soon as SELinux hide is enabled).
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/onesu/onesu_selinux_rkp_callthru.patch"
+          grep -q 'callthru_inode_setxattr' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU inode_setxattr callthru fix missing'; exit 1; }
+          grep -q 'callthru_sel_read_sidtab_hash_stats' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU sidtab callthru fix missing'; exit 1; }
+          echo "ONESU_SELINUX_RKP_CALLTHRU_OK"
           test -f kernel/compat/defex.c || { echo 'FATAL: OneSU DEFEX compat missing'; exit 1; }
           test -f kernel/compat/kdp.c   || { echo 'FATAL: OneSU KDP compat missing'; exit 1; }
           test -f kernel/compat/rkp.c   || { echo 'FATAL: OneSU RKP compat missing'; exit 1; }
@@ -673,6 +684,11 @@ jobs:
               exit 1
             fi
           done
+          grep -qF "no callthru for selinux_inode_setxattr" "$GITHUB_WORKSPACE/onesu-66.strings" \
+            || { echo 'FATAL: OneSU selinux_hide RKP callthru fix not compiled in'; exit 1; }
+          grep -qF "no callthru for sel_read_sidtab_hash_stats" "$GITHUB_WORKSPACE/onesu-66.strings" \
+            || { echo 'FATAL: OneSU sidtab RKP callthru fix not compiled in'; exit 1; }
+          echo "ONESU_RKP_CALLTHRU_STRINGS_OK"
           if grep -qF "bc0cca2c7592bccf4d6f1a382844160d2ad9e8c3eeda4090b50bdbeba0e52abc" "$GITHUB_WORKSPACE/onesu-66.strings"; then
             echo "TRUSTED_SIG_OK: 0x358/bc0cca2c (one.su.kernelsu)"
           else
@@ -701,6 +717,7 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
+      - uses: actions/checkout@v4
       - name: Clone OneSU 2.1 + build
         shell: bash
         run: |
@@ -710,6 +727,15 @@ jobs:
           cd /tmp/onesu
           git checkout --quiet d032d74625186d76e5575aa55b13d060e4e77d76
           echo "ONESU_HEAD=$(git rev-parse HEAD)"
+          # selinux_hide + Samsung RKP: on RKP devices the hook's original call
+          # must go through the branch stub or it recurses (stack overflow ->
+          # auto reboot as soon as SELinux hide is enabled).
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/onesu/onesu_selinux_rkp_callthru.patch"
+          grep -q 'callthru_inode_setxattr' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU inode_setxattr callthru fix missing'; exit 1; }
+          grep -q 'callthru_sel_read_sidtab_hash_stats' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU sidtab callthru fix missing'; exit 1; }
+          echo "ONESU_SELINUX_RKP_CALLTHRU_OK"
           test -f kernel/compat/defex.c || { echo 'FATAL: OneSU DEFEX compat missing'; exit 1; }
           test -f kernel/compat/kdp.c   || { echo 'FATAL: OneSU KDP compat missing'; exit 1; }
           test -f kernel/compat/rkp.c   || { echo 'FATAL: OneSU RKP compat missing'; exit 1; }
@@ -735,6 +761,11 @@ jobs:
               exit 1
             fi
           done
+          grep -qF "no callthru for selinux_inode_setxattr" "$GITHUB_WORKSPACE/onesu-515.strings" \
+            || { echo 'FATAL: OneSU selinux_hide RKP callthru fix not compiled in'; exit 1; }
+          grep -qF "no callthru for sel_read_sidtab_hash_stats" "$GITHUB_WORKSPACE/onesu-515.strings" \
+            || { echo 'FATAL: OneSU sidtab RKP callthru fix not compiled in'; exit 1; }
+          echo "ONESU_RKP_CALLTHRU_STRINGS_OK"
           if grep -qF "bc0cca2c7592bccf4d6f1a382844160d2ad9e8c3eeda4090b50bdbeba0e52abc" "$GITHUB_WORKSPACE/onesu-515.strings"; then
             echo "TRUSTED_SIG_OK: 0x358/bc0cca2c (one.su.kernelsu)"
           else
@@ -843,7 +874,7 @@ jobs:
 
           echo "--- rename: applicationId df.root.unified, label DFRoot Unified ---"
           sed -i 's/applicationId = "df.root"/applicationId = "df.root.unified"/' dfroot/app/build.gradle.kts
-          sed -i 's/android:label="DFRoot"/android:label="DFRoot v20 Universal"/' dfroot/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="DFRoot"/android:label="DFRoot v21 Universal"/' dfroot/app/src/main/AndroidManifest.xml
           grep -n "applicationId\|namespace" dfroot/app/build.gradle.kts
           grep -n "android:label" dfroot/app/src/main/AndroidManifest.xml
 
@@ -1011,7 +1042,7 @@ jobs:
           printf 'KEYSTORE_FILE=../keystore.jks\nKEYSTORE_PASSWORD=df-ksu\nKEY_ALIAS=df-ksu\nKEY_PASSWORD=df-ksu\n' > signing.properties
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v20-Universal.apk"
+          cp app/build/outputs/apk/release/DFRoot_*.apk "$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v21-Universal.apk"
           ls -lh "$GITHUB_WORKSPACE/out"
           echo BUILD_OK
 
@@ -1019,7 +1050,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v20-Universal.apk"
+          APK="$GITHUB_WORKSPACE/out/DFRoot-4.7-Unified-v21-Universal.apk"
           test -s "$APK"
           python3 - "$APK" <<'PY'
           import zipfile,hashlib,struct,sys
@@ -1140,24 +1171,24 @@ jobs:
           print('APK_CONTENT_VERIFIED')
           PY
 
-      - name: Release v20 APK (bypass 100MB git limit)
+      - name: Release v21 APK (bypass 100MB git limit)
         if: always()
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd "$GITHUB_WORKSPACE"
-          APK="out/DFRoot-4.7-Unified-v20-Universal.apk"
+          APK="out/DFRoot-4.7-Unified-v21-Universal.apk"
           if [ ! -s "$APK" ]; then echo "::error::APK 未生成"; exit 1; fi
           echo "APK: $(stat -c%s "$APK") bytes"
           sha256sum "$APK"
           # 删旧 release（若有）后重建，asset 上传限制 2GB，不受 git 100MB 限制
-          gh release delete v20-universal --yes --cleanup-tag 2>/dev/null || true
-          gh release create v20-universal "$APK" \
-            --title "DFRoot v20 Universal (S23U 5.15 + S25U 6.6)" \
-            --notes "v20: + OneSU 2.1 flavor (one.su.kernelsu, Samsung KDP/DEFEX/RKP in-source), BakaSU 35353 ko / 35367 manager, FinaSU 2.2.3, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
+          gh release delete v21-universal --yes --cleanup-tag 2>/dev/null || true
+          gh release create v21-universal "$APK" \
+            --title "DFRoot v21 Universal (S23U 5.15 + S25U 6.6)" \
+            --notes "v21: fix OneSU selinux_hide on Samsung RKP (enabling the hide toggle no longer reboots: inode_setxattr / sidtab stats callthru through the branch stub instead of recursing); same flavors as v20: OneSU 2.1 (one.su.kernelsu), BakaSU 35353 ko / 35367 manager, FinaSU 2.2.3, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
             --target "$GITHUB_SHA" || {
               echo "::error::release 创建失败"; exit 1;
             }
           echo "RELEASE_OK"
-          gh release view v20-universal --json assets,url
+          gh release view v21-universal --json assets,url

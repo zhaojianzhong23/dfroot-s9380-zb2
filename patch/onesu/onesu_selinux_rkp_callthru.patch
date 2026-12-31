@@ -1,0 +1,107 @@
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 42f9fefe..e2cdf6a9 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -382,6 +382,7 @@ call_orig:
+ static int (*inode_doinit_with_dentry_fn)(struct inode *inode, struct dentry *dentry);
+ static struct ksu_lsm_hook selinux_inode_setxattr_hook;
+ typedef typeof(((union security_list_options *)0)->inode_setxattr) inode_setxattr_fn;
++static inode_setxattr_fn callthru_inode_setxattr;
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+ static int __nocfi my_inode_setxattr(struct mnt_idmap *idmap, struct dentry *dentry, const char *name,
+@@ -472,12 +473,14 @@ static int __nocfi my_inode_setxattr(struct dentry *dentry, const char *name, co
+     return ksu_avc_has_perm_compat(newsid, sbsec->sid, SECCLASS_FILESYSTEM, FILESYSTEM__ASSOCIATE, &ad);
+ 
+ call_orig:
++    if (unlikely(!callthru_inode_setxattr))
++        return -ENOENT;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+-    return ((inode_setxattr_fn)selinux_inode_setxattr_hook.original)(idmap, dentry, name, value, size, flags);
++    return callthru_inode_setxattr(idmap, dentry, name, value, size, flags);
+ #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+-    return ((inode_setxattr_fn)selinux_inode_setxattr_hook.original)(mnt_userns, dentry, name, value, size, flags);
++    return callthru_inode_setxattr(mnt_userns, dentry, name, value, size, flags);
+ #else
+-    return ((inode_setxattr_fn)selinux_inode_setxattr_hook.original)(dentry, name, value, size, flags);
++    return callthru_inode_setxattr(dentry, name, value, size, flags);
+ #endif
+ }
+ 
+@@ -639,10 +642,11 @@ static int security_sidtab_hash_stats_filtered(struct selinux_policy *backup, ch
+ 
+ typedef typeof(((struct file_operations *)0)->read) sel_read_sidtab_hash_stats_fn;
+ static sel_read_sidtab_hash_stats_fn orig_sel_read_sidtab_hash_stats, *sel_read_sidtab_hash_stats_slot;
++static sel_read_sidtab_hash_stats_fn callthru_sel_read_sidtab_hash_stats;
+ 
+ static ssize_t my_sel_read_sidtab_hash_stats(struct file *filp, char __user *buf, size_t count, loff_t *ppos)
+ {
+-    sel_read_sidtab_hash_stats_fn orig_read = READ_ONCE(orig_sel_read_sidtab_hash_stats);
++    sel_read_sidtab_hash_stats_fn orig_read = READ_ONCE(callthru_sel_read_sidtab_hash_stats);
+     struct selinux_policy *backup;
+     char *page;
+     ssize_t length;
+@@ -840,6 +844,18 @@ static int ksu_selinux_hide_enable()
+                 WRITE_ONCE(orig_sel_read_sidtab_hash_stats, NULL);
+             goto unhook;
+         }
++        /* RKP mode patches the original function entry instead of the slot,
++         * so the original must be reached through the branch stub or the
++         * hook recurses on itself. */
++        callthru_sel_read_sidtab_hash_stats = static_branch_unlikely(&ksu_rkp_key) ?
++                                                  (sel_read_sidtab_hash_stats_fn)ksu_rkp_get_stub(
++                                                      READ_ONCE(orig_sel_read_sidtab_hash_stats)) :
++                                                  READ_ONCE(orig_sel_read_sidtab_hash_stats);
++        if (!callthru_sel_read_sidtab_hash_stats) {
++            pr_err("selinux_hide: init: no callthru for sel_read_sidtab_hash_stats\n");
++            ret = -ENOENT;
++            goto unhook;
++        }
+     }
+ 
+     ret = ksu_lsm_hook(&selinux_setprocattr_hook);
+@@ -856,6 +872,18 @@ static int ksu_selinux_hide_enable()
+         pr_err("selinux_hide: init: selinux_inode_setxattr_hook err: %d\n", ret);
+         goto unhook;
+     }
++    /* On RKP devices ksu_lsm_hook() patches the target function entry with a
++     * branch back to my_inode_setxattr, so calling hook.original directly
++     * recurses until the kernel stack overflows (soft reboot). Route the
++     * original call through the stub like setprocattr does. */
++    callthru_inode_setxattr = static_branch_unlikely(&ksu_rkp_key) ?
++                                  (inode_setxattr_fn)ksu_rkp_get_stub(selinux_inode_setxattr_hook.original) :
++                                  selinux_inode_setxattr_hook.original;
++    if (!callthru_inode_setxattr) {
++        pr_err("selinux_hide: init: no callthru for selinux_inode_setxattr\n");
++        ret = -ENOENT;
++        goto unhook;
++    }
+ 
+     return 0;
+ 
+@@ -868,6 +896,7 @@ static void ksu_selinux_hide_unhook()
+ {
+     int ret;
+     ksu_lsm_unhook(&selinux_inode_setxattr_hook);
++    callthru_inode_setxattr = NULL;
+     if (orig_context_write) {
+         ret =
+             ksu_patch_text(context_write, &orig_context_write, sizeof(orig_context_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
+@@ -886,7 +915,8 @@ static void ksu_selinux_hide_unhook()
+         }
+     }
+     if (sel_read_sidtab_hash_stats_slot && READ_ONCE(orig_sel_read_sidtab_hash_stats) &&
+-        *sel_read_sidtab_hash_stats_slot == my_sel_read_sidtab_hash_stats) {
++        (static_branch_unlikely(&ksu_rkp_key) ||
++         *sel_read_sidtab_hash_stats_slot == my_sel_read_sidtab_hash_stats)) {
+         sel_read_sidtab_hash_stats_fn orig_read = READ_ONCE(orig_sel_read_sidtab_hash_stats);
+ 
+         ret =
+@@ -894,6 +924,7 @@ static void ksu_selinux_hide_unhook()
+         if (ret) {
+             pr_err("selinux_hide: exit: patch_text sel_read_sidtab_hash_stats err: %d\n", ret);
+         }
++        callthru_sel_read_sidtab_hash_stats = NULL;
+     }
+     if (sel_open_handle_status_slot && orig_sel_open_handle_status) {
+         ret = ksu_patch_text(sel_open_handle_status_slot, &orig_sel_open_handle_status,
