@@ -1,4 +1,4 @@
-name: Build DFRoot S9380 S25U - Unified v20 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.1.1 + BakaSU 35353 + SukiSU Nova + OneSU 2.1, selinux kprobe fallback, no settings page)
+name: Build DFRoot S9380 S25U - Unified v20 Universal (S23U 5.15 + S25U 6.6, FinaSU 2.2.3 + BakaSU 35353 + SukiSU Nova + OneSU 2.1, selinux kprobe fallback, no settings page)
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
       - '.github/workflows/build_v17_universal.yml'
       - 'patch/unified/**'
       - 'patch/finasu/**'
-      - 'assets/finasu_v211.apk'
+      - 'assets/finasu_v223.apk'
       - 'assets/bakasu_35367.apk'
       - 'assets/sukisu_nova.apk'
       - 'assets/onesu_v21.apk'
@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 # S25U (SM-S9380, 6.6-android15) - v9: the build the previous rounds were
-# pointing at. FinaSU 2.1.1 kernel driver PLUS the Samsung compatibility layer,
+# pointing at. FinaSU 2.2.3 kernel driver PLUS the Samsung compatibility layer,
 # ported from the public Root-My-Galaxy-Payloads delta:
 #   - KDP  : creds released via kdp_usecount_dec_and_test(), installed through
 #            prepare_ro_creds() on a workqueue + kdp_assign_pgd().
@@ -36,7 +36,7 @@ permissions:
 #  - v9     : Samsung KernelSU ksud (embedded Samsung ko, UAPI 5), manager me.weishu.kernelsu
 #  - bakasu : Samsung-patched BakaSU 35353 ko (commit 591cb528 + 35353 patch)
 #             insmod'd by the BakaSU ksud, manager org.bakasu.bakasu 35367 (cert d3469712).
-#  - finasu : Samsung-patched FinaSU 2.1.1 ko (+ broad-root DEFEX fix so the
+#  - finasu : Samsung-patched FinaSU 2.2.3 ko (+ broad-root DEFEX fix so the
 #             SELinux mode switch can actually be turned on + kprobe fallback for
 #             the RKP-refused patch_text), manager me.yuki.fina.
 #  - nova   : Samsung-patched SukiSU Nova ko (own source, same Samsung layer
@@ -227,22 +227,25 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-66:
-    name: Build Samsung-patched FinaSU 2.1.1 kernelsu.ko (android15-6.6)
+    name: Build Samsung-patched FinaSU 2.2.3 kernelsu.ko (android15-6.6)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.1.1 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.2.3 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 19ab34b16668
+          git checkout --quiet b044a4626e2877296747018138ed328c0006a7fa
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
+          # Upstream 2.2.3 ships selinux_hide.c with CRLF; normalise it first or
+          # patch refuses to match a LF hunk against CRLF context.
+          sed -i 's/\r$//' kernel/feature/selinux_hide.c
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
@@ -254,6 +257,8 @@ jobs:
             || { echo 'FATAL: selinux_hide kprobe fallback missing'; exit 1; }
           grep -q 'sel_hide_route_slot' kernel/feature/selinux_hide.c \
             || { echo 'FATAL: sel_hide_route_slot missing'; exit 1; }
+          grep -q 'sel_hide_sidtab_stats_kprobe' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: selinux_hide sidtab kprobe fallback missing'; exit 1; }
           echo "SELINUX_KPROBE_FALLBACK_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
@@ -318,7 +323,7 @@ jobs:
           # sees a working kernel at all. Pinning the wrong value makes a
           # perfectly good driver report "not installed", so assert it here.
           if grep -qF "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458" "$GITHUB_WORKSPACE/ko.strings"; then
-            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.0.1)"
+            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.2.3)"
           else
             echo "FATAL: trusted manager signature absent from ko"
             exit 1
@@ -337,22 +342,25 @@ jobs:
           path: artifacts/*.ko
 
   build-finasu-ko-515:
-    name: Build Samsung-patched FinaSU 2.1.1 kernelsu.ko (android13-5.15)
+    name: Build Samsung-patched FinaSU 2.2.3 kernelsu.ko (android13-5.15)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/ylarod/ddk-min:android13-5.15-20260828
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - name: Clone FinaSU 2.1.1 + apply Samsung patch + SELinux fixes + build
+      - name: Clone FinaSU 2.2.3 + apply Samsung patch + SELinux fixes + build
         shell: bash
         run: |
           set -euo pipefail
           echo "KDIR=$KDIR"
           git clone --quiet https://github.com/LyraVoid/FinaSU.git /tmp/fina
           cd /tmp/fina
-          git checkout --quiet 19ab34b16668
+          git checkout --quiet b044a4626e2877296747018138ed328c0006a7fa
           echo "FINASU_HEAD=$(git rev-parse HEAD)"
+          # Upstream 2.2.3 ships selinux_hide.c with CRLF; normalise it first or
+          # patch refuses to match a LF hunk against CRLF context.
+          sed -i 's/\r$//' kernel/feature/selinux_hide.c
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_v181_samsung_kdp_defex.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_broad_root.patch"
           patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/finasu/finasu_selinux_kprobe_fallback.patch"
@@ -364,6 +372,8 @@ jobs:
             || { echo 'FATAL: selinux_hide kprobe fallback missing'; exit 1; }
           grep -q 'sel_hide_route_slot' kernel/feature/selinux_hide.c \
             || { echo 'FATAL: sel_hide_route_slot missing'; exit 1; }
+          grep -q 'sel_hide_sidtab_stats_kprobe' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: selinux_hide sidtab kprobe fallback missing'; exit 1; }
           echo "SELINUX_KPROBE_FALLBACK_OK"
           test -f kernel/compat/samsung_kdp.c
           test -f kernel/compat/samsung_defex.c
@@ -428,7 +438,7 @@ jobs:
           # sees a working kernel at all. Pinning the wrong value makes a
           # perfectly good driver report "not installed", so assert it here.
           if grep -qF "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458" "$GITHUB_WORKSPACE/ko.strings"; then
-            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.0.1)"
+            echo "TRUSTED_SIG_OK: 0x2cc/2d89b50a (me.yuki.fina 2.2.3)"
           else
             echo "FATAL: trusted manager signature absent from ko"
             exit 1
@@ -753,27 +763,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The FinaSU 2.1.1 manager APK is fetched here instead of being stored in
+      # The FinaSU 2.2.3 manager APK is fetched here instead of being stored in
       # the repo: it is 29 MB and GitHub's own runners can pull it faster than
       # a repo copy can be kept in sync. The sha256 pins the exact build.
-      - name: Fetch FinaSU v2.1.1 manager APK
+      - name: Fetch FinaSU v2.2.3 manager APK
         run: |
           set -euo pipefail
           mkdir -p assets
-          if [ ! -s assets/finasu_v211.apk ]; then
+          if [ ! -s assets/finasu_v223.apk ]; then
             curl -fL --retry 4 --retry-all-errors \
-              -o assets/finasu_v211.apk \
-              https://github.com/LyraVoid/FinaSU/releases/download/v2.1.1/FinaSU_v2.1.1_33448-release.apk
+              -o assets/finasu_v223.apk \
+              https://github.com/LyraVoid/FinaSU/releases/download/v2.2.3/FinaSU_v2.2.3_33475-release.apk
           fi
-          test -s assets/finasu_v211.apk || { echo 'FATAL: FinaSU 2.1.1 APK missing'; exit 1; }
-          echo "finasu apk: $(stat -c%s assets/finasu_v211.apk) bytes"
-          sha256sum assets/finasu_v211.apk
+          test -s assets/finasu_v223.apk || { echo 'FATAL: FinaSU 2.2.3 APK missing'; exit 1; }
+          echo "finasu apk: $(stat -c%s assets/finasu_v223.apk) bytes"
+          sha256sum assets/finasu_v223.apk
           python3 - <<'EOF'
           import zipfile
-          z = zipfile.ZipFile('assets/finasu_v211.apk')
+          z = zipfile.ZipFile('assets/finasu_v223.apk')
           names = z.namelist()
           assert any(n.endswith('lib/arm64-v8a/libksud.so') for n in names), 'FinaSU APK has no libksud.so'
-          print('FinaSU 2.1.1 APK sanity OK')
+          print('FinaSU 2.2.3 APK sanity OK')
           EOF
 
       - uses: actions/download-artifact@v4
@@ -839,7 +849,7 @@ jobs:
 
           echo "--- unified bootstrap / ExploitRunner / UI ---"
           cp patch/unified/bootstrap_universal.c dfroot/app/src/main/jni/bootstrap.c
-          # finasu insmods the externally built Samsung-patched 1.8.2 ko instead
+          # finasu insmods the externally built Samsung-patched 2.2.3 ko instead
           # of using the ksud-embedded one.
           sed -i 's/#define DFROOT_FINASU_SELF_KO 0/#define DFROOT_FINASU_SELF_KO 1/' \
             dfroot/app/src/main/jni/bootstrap.c
@@ -899,7 +909,7 @@ jobs:
           # Package name is org.bakasu.bakasu; ko still trusts cert d3469712.
           cp assets/bakasu_35367.apk /tmp/baka_mgr.apk
           python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/baka_mgr.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_baka.so','wb').write(d); print('bakasu 35353 ksud:', len(d), 'bytes'); assert b'uapi: 7' in d and len(d) > 5_000_000, 'bakasu 35353 ksud (uapi7) not found'"
-          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v211.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.1.1 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
+          python3 -c "import zipfile; z=zipfile.ZipFile('assets/finasu_v223.apk'); d=z.read('lib/arm64-v8a/libksud.so'); open('dfroot/app/src/main/jniLibs/arm64-v8a/libksud_fina.so','wb').write(d); print('finasu 2.2.3 ksud:', len(d), 'bytes'); assert b'dynamic' in d, 'finasu ksud missing dynamic command'"
           # SukiSU Nova: ksud is obfuscated to a random so name on each CI build
           # (35000=liblaapkjdiji.so, 35203=libkbsvqhkxsx.so). Identify it by
           # shape (>1MB, carries late-load + uapi 6/7), never by a fixed name.
@@ -927,7 +937,7 @@ jobs:
           mkdir -p dfroot/app/src/main/assets
           cp assets/ksumgr.apk dfroot/app/src/main/assets/mgr_v9.apk
           cp /tmp/baka_mgr.apk dfroot/app/src/main/assets/mgr_baka.apk
-          cp assets/finasu_v211.apk dfroot/app/src/main/assets/mgr_fina.apk
+          cp assets/finasu_v223.apk dfroot/app/src/main/assets/mgr_fina.apk
           cp assets/sukisu_nova.apk dfroot/app/src/main/assets/mgr_nova.apk
           cp assets/onesu_v21.apk dfroot/app/src/main/assets/mgr_onesu.apk
           # v17 universal: both KMIs ship side by side; ExploitRunner picks the
@@ -1026,9 +1036,10 @@ jobs:
           if False:  # ksud content verified at extraction
               sys.exit('FATAL: libksud_baka.so is not BakaSU 35353 (uapi7) ksud')
           print('bakasu 35353 ksud OK (%d bytes)' % len(bks))
-          # finasu side must still be the patched 1.8.2 driver
+          # finasu side must be the patched 2.2.3 driver
           fina=z.read('assets/ko/android15-6.6/finasu-kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX', b'falling back to syscall kprobes',
+                         b'samsung_defex_broad_root', b'Samsung DEFEX bypass',
                          b'2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458']:
               if marker not in fina:
                   sys.exit('FATAL: finasu ko missing marker %r' % marker)
@@ -1064,7 +1075,7 @@ jobs:
               sys.exit('FATAL: libksud_fina.so is not the FinaSU ksud')
           if b'dynamic' not in ks:
               sys.exit('FATAL: finasu ksud lacks the dynamic-manager command')
-          print('FINASU_KSUD_201_OK')
+          print('FINASU_KSUD_OK')
           # dfroot ko must be embedded in libdfroot.so with the unified bootstrap path
           bs=z.read('lib/arm64-v8a/libbootstrap.so')
           if b'android%d-5.15' not in bs or b'android%d-6.6' not in bs:
@@ -1080,6 +1091,7 @@ jobs:
                   sys.exit('FATAL: 5.15 bakasu ko missing marker %r' % marker)
           fina515=z.read('assets/ko/android13-5.15/finasu-kernelsu.ko')
           for marker in [b'Samsung KDP', b'Samsung DEFEX',
+                         b'samsung_defex_broad_root', b'Samsung DEFEX bypass',
                          b'2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458']:
               if marker not in fina515:
                   sys.exit('FATAL: 5.15 finasu ko missing marker %r' % marker)
@@ -1143,7 +1155,7 @@ jobs:
           gh release delete v20-universal --yes --cleanup-tag 2>/dev/null || true
           gh release create v20-universal "$APK" \
             --title "DFRoot v20 Universal (S23U 5.15 + S25U 6.6)" \
-            --notes "v20: + OneSU 2.1 flavor (one.su.kernelsu, Samsung KDP/DEFEX/RKP in-source), BakaSU 35353 ko / 35367 manager, FinaSU 2.1.1, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
+            --notes "v20: + OneSU 2.1 flavor (one.su.kernelsu, Samsung KDP/DEFEX/RKP in-source), BakaSU 35353 ko / 35367 manager, FinaSU 2.2.3, SukiSU Nova 3.0.1 (all uapi 7). Samsung KDP/DEFEX + SELinux kprobe fallback. Flash then re-root." \
             --target "$GITHUB_SHA" || {
               echo "::error::release 创建失败"; exit 1;
             }
