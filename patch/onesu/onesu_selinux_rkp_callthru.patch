@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 42f9fefe..e2cdf6a9 100644
+index 42f9fefe..b91aa26f 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -382,6 +382,7 @@ call_orig:
@@ -70,7 +70,7 @@ index 42f9fefe..e2cdf6a9 100644
 +     * original call through the stub like setprocattr does. */
 +    callthru_inode_setxattr = static_branch_unlikely(&ksu_rkp_key) ?
 +                                  (inode_setxattr_fn)ksu_rkp_get_stub(selinux_inode_setxattr_hook.original) :
-+                                  selinux_inode_setxattr_hook.original;
++                                  (inode_setxattr_fn)selinux_inode_setxattr_hook.original;
 +    if (!callthru_inode_setxattr) {
 +        pr_err("selinux_hide: init: no callthru for selinux_inode_setxattr\n");
 +        ret = -ENOENT;
