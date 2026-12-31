@@ -304,8 +304,42 @@ static void launch_manager(const char *mgr_pkg)
     }
 }
 
+
+/* v20 diag: dump kernel identity (symbols, BTF, trace ids, slabinfo) to
+ * /data/local/tmp/uarinfo for the CVE-2026-143466 port. Runs as root via
+ * the dfroot.ko usermodehelper; harmless for the normal root flow. */
+static void uar_diag_dump(void)
+{
+    const char *d = "/data/local/tmp/uarinfo";
+    char cmd[4096];
+    snprintf(cmd, sizeof(cmd),
+        "PATH=/system/bin:/vendor/bin:$PATH; "
+        "mkdir -p %s 2>/dev/null; "
+        "echo 0 > /proc/sys/kernel/kptr_restrict 2>/dev/null; "
+        "cp /proc/kallsyms %s/kallsyms.txt 2>/dev/null; "
+        "cp /sys/kernel/btf/vmlinux %s/btf_vmlinux 2>/dev/null; "
+        "cp /proc/config.gz %s/config.gz 2>/dev/null; "
+        "cat /proc/version > %s/version.txt 2>/dev/null; "
+        "cat /proc/cmdline > %s/cmdline.txt 2>/dev/null; "
+        "id > %s/id.txt 2>&1; "
+        "cat /proc/self/attr/current > %s/context.txt 2>&1; "
+        "dmesg > %s/dmesg.txt 2>&1; "
+        "for e in sock/inet_sock_set_state kmem/kmem_cache_alloc mm/mm_page_alloc; do "
+        "v=$(cat /sys/kernel/tracing/events/$e/id 2>/dev/null || cat /sys/kernel/debug/tracing/events/$e/id 2>/dev/null); "
+        "echo \"$e=$v\" >> %s/trace_ids.txt; done; "
+        "ls /sys/kernel/tracing/events > %s/events.txt 2>&1; "
+        "cat /proc/slabinfo > %s/slabinfo.txt 2>&1; "
+        "chmod -R 777 %s 2>/dev/null; "
+        "chown -R shell:shell %s 2>/dev/null; "
+        "chcon -R u:object_r:shell_data_file:s0 %s 2>/dev/null; "
+        "ls -la %s > %s/ls.txt 2>&1",
+        d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d, d);
+    system(cmd);
+}
+
 int main(void)
 {
+    uar_diag_dump();
     touch("/dev/dfm1");
     char su_manager[256];
     char flavor[32];
