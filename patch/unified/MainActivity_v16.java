@@ -53,16 +53,18 @@ public class MainActivity extends Activity implements IReporter {
     };
 
     /* flavor label -> (id, manager package). Order matches the spinner entries. */
-    private static final String[] FLAVOR_IDS    = { null, "v9", "bakasu", "finasu", "nova" };
+    private static final String[] FLAVOR_IDS    = { null, "v9", "bakasu", "finasu", "nova", "onesu" };
     private static final String[] FLAVOR_LABELS = {
             "Select manager to install",
             "KernelSU",
             "BakaSU",
             "FinaSU",
-            "SukiSU Nova"
+            "SukiSU Nova",
+            "OneSU"
     };
     private static final String[] FLAVOR_MGRS   = {
-            null, "me.weishu.kernelsu", "org.bakasu.bakasu", "me.yuki.fina", "com.sukisu.nova"
+            null, "me.weishu.kernelsu", "org.bakasu.bakasu", "me.yuki.fina", "com.sukisu.nova",
+            "one.su.kernelsu"
     };
 
     @Override
